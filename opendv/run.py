@@ -42,7 +42,8 @@ def run(project: config.Project, target: config.Target, test: str, *, seed: int 
     print(f"  built in {secs:.1f}s", flush=True)
 
     spec = {"target": target.name, "toplevel": target.toplevel, "modules": target.modules,
-            "sys_path": [str(p) for p in target.sys_path], "build_dir": str(d)}
+            "sys_path": [str(p) for p in target.sys_path], "build_dir": str(d),
+            "plusargs": project.plusargs_for(target)}
     err = simulate(spec, d, test_filter=rf"^\w+\.{re.escape(test)}$", seed=seed,
                     env={"OPENDV_SEED": str(seed), "OPENDV_RUN_DIR": str(d)}, waves=waves)
     found = parse_results(d)

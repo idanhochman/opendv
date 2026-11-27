@@ -154,7 +154,8 @@ def regress(project: config.Project, selections: list[config.Selection], opts: O
 
     def base(t: config.Target) -> dict:
         return {"target": t.name, "toplevel": t.toplevel, "modules": t.modules,
-                "sys_path": [str(p) for p in t.sys_path], "build_dir": str(build_dir(project, t))}
+                "sys_path": [str(p) for p in t.sys_path], "build_dir": str(build_dir(project, t)),
+                "plusargs": project.plusargs_for(t)}
 
     # Which tests does each target have? cocotb only knows inside a simulator.
     with ProcessPoolExecutor(max_workers=max(1, min(len(targets), opts.jobs))) as pool:

@@ -32,6 +32,13 @@ def build_target(project: config.Project, target: config.Target, bdir: Path, *, 
     return target.name, time.monotonic() - t0, None
 
 
+def sim_plusargs(spec: dict, seed: int | None) -> list[str]:
+    """The target's plusargs, then the seed for the simulator itself. cocotb seeds
+    only Python's random; +verilator+seed+ makes the RTL's own randomness
+    ($urandom, +verilator+rand+reset+2) follow the same seed, so a replay repeats it."""
+    return [*spec.get("plusargs", []), *([f"+verilator+seed+{seed}"] if seed else [])]
+
+
 def simulate(spec: dict, run_dir: Path, *, test_filter: str | None, seed: int | None, env: dict, waves: bool) -> str | None:
     """One simulator process; returns an error text, or None. cocotb raises
     RuntimeError when a test failed, which is a result, not an opendv error."""
@@ -47,6 +54,7 @@ def simulate(spec: dict, run_dir: Path, *, test_filter: str | None, seed: int | 
             test_module=spec["modules"],
             test_filter=test_filter,
             seed=seed,
+            plusargs=sim_plusargs(spec, seed),
             build_dir=spec["build_dir"],
             test_dir=run_dir,
             results_xml=str(run_dir / "results.xml"),

@@ -169,3 +169,44 @@ def test_tests_glob_matching_nothing_is_an_error(tmp_path):
     (tmp_path / "blk/opendv.yaml").write_text("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: ['nope_*']}\n")
     with pytest.raises(config.ConfigError, match="matches no file"):
         config.load_project(tmp_path)
+
+
+def test_plusargs_project_then_target(tmp_path):
+    make_project(tmp_path, project_extra="defaults: {sim: {plusargs: [+a]}}\n")
+    (tmp_path / "sub/opendv.yaml").write_text(
+        "toplevel: s\nrtl: {filelist: rtl/sub.f}\ndv: {tests: [t]}\n"
+        "sim: {build_args: [--x-initial, unique], plusargs: [+verilator+rand+reset+2]}\n")
+    p = config.load_project(tmp_path)
+    assert p.plusargs_for(p.targets["blk"]) == ["+a"]
+    assert p.plusargs_for(p.targets["sub"]) == ["+a", "+verilator+rand+reset+2"]
+    assert p.build_args_for(p.targets["sub"]) == ["--x-initial", "unique"]
+
+
+def test_plusargs_must_be_a_list_of_strings(tmp_path):
+    make_project(tmp_path)
+    (tmp_path / "blk/opendv.yaml").write_text(
+        "toplevel: b\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t]}\nsim: {plusargs: +x}\n")
+    with pytest.raises(config.ConfigError, match="sim.plusargs"):
+        config.load_project(tmp_path)
+
+
+def test_seed_is_forwarded_to_the_simulator():
+    spec = {"plusargs": ["+verilator+rand+reset+2"]}
+    assert simulator.sim_plusargs(spec, 17) == ["+verilator+rand+reset+2", "+verilator+seed+17"]
+    assert simulator.sim_plusargs({}, None) == []  # test listing runs without a seed
+
+
+def test_regress_and_run_specs_carry_plusargs(tmp_path, monkeypatch):
+    make_project(tmp_path, targets=("blk",), project_extra="defaults: {sim: {plusargs: [+p]}}\n")
+    p = config.load_project(tmp_path)
+    seen = {}
+
+    def fake_simulate(spec, run_dir, **kw):
+        seen["plusargs"] = spec.get("plusargs")
+        seen["seed"] = kw["seed"]
+        return "stop"
+    from opendv import run
+    monkeypatch.setattr(run, "build_target", lambda *a, **k: ("blk", 0.0, None))
+    monkeypatch.setattr(run, "simulate", fake_simulate)
+    run.run(p, p.targets["blk"], "test_blk", seed=5)
+    assert seen == {"plusargs": ["+p"], "seed": 5}

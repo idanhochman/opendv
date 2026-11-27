@@ -59,6 +59,18 @@ opendv regress top --seed-list 17 99          # fixed seeds
   power-on and has its own log, waveform and coverage. Seeds are random by default and drawn per
   test; the master seed and every seed are recorded, and each failure in the dashboard has a
   one-test repro command (`opendv run`).
+- **The seed reaches the RTL too.** Every simulation gets `+verilator+seed+<seed>`, the same
+  seed cocotb's Python `random` gets, so the design's own randomness (`$urandom`, random
+  initial values) replays with the test.
+- **Simulator options** go under `sim:` in a target's `opendv.yaml` or the project's `defaults`:
+  `build_args` for the Verilator compile, `plusargs` for every simulation run. Project values
+  come first, then the target's. For example, random power-up values that follow the seed:
+
+  ```yaml
+  sim:
+    build_args: [--x-initial, unique]
+    plusargs: [+verilator+rand+reset+2]
+  ```
 - **Run from anywhere in the project.** The wrapper mounts the project root and keeps your
   working directory.
 - **Tests write `coverage.yml`** (cocotb-coverage) into the run directory when a target sets

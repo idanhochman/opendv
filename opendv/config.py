@@ -26,7 +26,7 @@ BUILTIN_SEEDS = 8
 
 PROJECT_KEYS = {"version", "project", "targets", "defaults", "results_dir"}
 DEFAULT_KEYS = {"seeds", "code_cov", "waves", "sim"}
-SIM_KEYS = {"tool", "build_args"}
+SIM_KEYS = {"tool", "build_args", "plusargs"}
 TARGET_KEYS = {"version", "name", "toplevel", "rtl", "dv", "coverage", "seeds", "waves", "sim"}
 RTL_KEYS = {"filelist", "parameters"}
 DV_KEYS = {"dir", "tests", "pythonpath"}
@@ -43,6 +43,7 @@ class Defaults:
     code_cov: bool = False
     waves: bool = False
     build_args: list[str] = field(default_factory=list)
+    plusargs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -59,6 +60,7 @@ class Target:
     seeds: int | list[int] | None
     waves: bool | None  # None = the project default
     build_args: list[str]
+    plusargs: list[str] = field(default_factory=list)
 
     @property
     def sys_path(self) -> list[Path]:
@@ -88,6 +90,10 @@ class Project:
 
     def build_args_for(self, t: Target) -> list[str]:
         return [*self.defaults.build_args, *t.build_args]
+
+    def plusargs_for(self, t: Target) -> list[str]:
+        """Run-time simulator arguments: the project's, then the target's."""
+        return [*self.defaults.plusargs, *t.plusargs]
 
 
 # -- loading -----------------------------------------------------------------
@@ -196,6 +202,7 @@ def load_target(tdir: Path) -> Target:
         seeds=_seeds(d["seeds"], f"{path}: seeds") if "seeds" in d else None,
         waves=_bool(d["waves"], f"{path}: waves") if "waves" in d else None,
         build_args=_str_list(sim.get("build_args", []), f"{path}: sim.build_args"),
+        plusargs=_str_list(sim.get("plusargs", []), f"{path}: sim.plusargs"),
     )
 
 
@@ -210,6 +217,7 @@ def _defaults(d: dict, path: Path) -> Defaults:
         code_cov=bool(d.get("code_cov", False)),
         waves=_bool(d.get("waves", False), f"{path}: defaults.waves"),
         build_args=_str_list(sim.get("build_args", []), f"{path}: defaults.sim.build_args"),
+        plusargs=_str_list(sim.get("plusargs", []), f"{path}: defaults.sim.plusargs"),
     )
 
 
