@@ -78,13 +78,18 @@ opendv lint router                            # one target (or none, from inside
   ```
 - **`opendv lint` needs no tests.** It runs `verilator --lint-only -Wall` on each target's file
   list and toplevel, with its `parameters` and `sim.build_args`, prints Verilator's warnings and a
-  line per target (`clean`, or the counts), and exits 1 if any target has a warning or an error.
+  line per target (`clean`, or the counts, and how many files it read), and exits 1 if any target
+  has a warning or an error.
   Waive an accepted warning in the RTL, with a comment saying why
   (`/* verilator lint_off WIDTHTRUNC */` ... `/* verilator lint_on WIDTHTRUNC */`), or in a `.vlt`
   file in the file list.
-- **A target can start without tests.** It needs only `toplevel` and `rtl.filelist`; with no `dv`
-  key, or a `dv.tests` glob that matches no file yet, it has no tests. `opendv lint` checks it,
-  `opendv targets` lists it, `opendv regress` skips it with a note, and `opendv run` says so.
+- **A target can start without RTL or tests.** It needs only `toplevel` and `rtl.filelist`.
+  - A file list that names no source file yet means **no RTL yet**: `opendv lint --all` skips the
+    target with a note, and naming it (`opendv lint <target>`) is an error.
+  - No `dv` key, or a `dv.tests` glob that matches no file yet, means **no tests yet**:
+    `opendv lint` checks it, `opendv regress` skips it with a note, and `opendv run` says so.
+  - `opendv targets` shows both. With `--all`, a project where nothing has RTL or tests yet is a
+    note and exit 0, so CI can run `opendv lint --all` and `opendv regress --all` from day one.
 - **Run from anywhere in the project.** The wrapper mounts the project root and keeps your
   working directory.
 - **Tests write `coverage.yml`** (cocotb-coverage) into the run directory when a target sets

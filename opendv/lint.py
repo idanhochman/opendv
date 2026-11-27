@@ -36,24 +36,35 @@ def lint_target(project: config.Project, target: config.Target) -> tuple[int, in
     return warnings, errors, out
 
 
-def lint(project: config.Project, selections: list[config.Selection]) -> int:
+def lint(project: config.Project, selections: list[config.Selection], all_: bool = False) -> int:
     """Lint each selected target. Returns 0 if every one is clean, 1 if any has a
-    warning or an error."""
+    warning or an error. A target whose file list names no source file has no RTL
+    yet: --all skips it with a note; naming it is an error."""
     if any(s.tests for s in selections):
         raise config.ConfigError("`opendv lint` checks whole targets: name targets, not tests")
+    files = {s.target.name: config.filelist_sources(s.target.filelist) for s in selections}
+    empty = [s.target.name for s in selections if not files[s.target.name]]
+    if empty and not all_:
+        raise config.ConfigError(f"target(s) with no RTL yet (the file list names no source file): {', '.join(empty)}")
     results = []
     for s in selections:
         t = s.target
+        if not files[t.name]:
+            continue
         warnings, errors, out = lint_target(project, t)
         if warnings or errors:  # a clean run prints only Verilator's build report
             print(f"--- {t.name} ({t.toplevel})\n{out}\n", flush=True)
-        results.append((t.name, warnings, errors))
-    for name, warnings, errors in results:
+        results.append((t.name, len(files[t.name]), warnings, errors))
+    for name, n, warnings, errors in results:
         if errors:
             status = f"{errors} error(s)" + (f", {warnings} warning(s)" if warnings else "")
         elif warnings:
             status = f"{warnings} warning(s)"
         else:
             status = "clean"
-        print(f"{name}: {status}")
-    return 1 if any(w or e for _, w, e in results) else 0
+        print(f"{name}: {status}  ({n} file{'s' if n != 1 else ''})")
+    if empty:
+        print(f"skipped {len(empty)} target(s) with no RTL yet: {', '.join(empty)}")
+    if not results:
+        print("nothing to lint: no target has RTL yet")
+    return 1 if any(w or e for _, _, w, e in results) else 0

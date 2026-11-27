@@ -50,7 +50,7 @@ def cmd_regress(args) -> int:
         seeds = None
     opts = Options(
         seeds=seeds, master_seed=args.master_seed, code_cov=args.code_cov, waves=args.waves,
-        cov_from_failed=args.cov_from_failed, skip_build=args.skip_build, out=args.out,
+        cov_from_failed=args.cov_from_failed, skip_build=args.skip_build, out=args.out, all_=args.all,
         argv="opendv " + shlex.join(sys.argv[1:]))
     if args.jobs:
         opts.jobs = args.jobs
@@ -66,16 +66,22 @@ def cmd_lint(args) -> int:
     from .lint import lint
 
     project, current = config.find(Path.cwd())
-    return lint(project, config.resolve(project, current, args.selectors, args.all))
+    return lint(project, config.resolve(project, current, args.selectors, args.all), all_=args.all)
 
 
 def cmd_targets(args) -> int:
     project, current = config.find(Path.cwd())
     print(f"project {project.name}  ({project.root})")
+    rows = [("target", "toplevel", "rtl", "tests", "seeds")]
     for t in project.targets.values():
-        seeds = project.seeds_for(t)
-        print(f"  {'*' if current and t.name == current.name else ' '} {t.name:<12} {t.toplevel:<20} "
-              f"tests: {', '.join(t.modules) or '(none yet)':<28} seeds: {seeds}")
+        n = len(config.filelist_sources(t.filelist))
+        rows.append((("* " if current and t.name == current.name else "  ") + t.name, t.toplevel,
+                     f"{n} file{'s' if n != 1 else ''}" if n else "(none yet)",
+                     ", ".join(t.modules) or "(none yet)", str(project.seeds_for(t))))
+    rows[0] = ("  " + rows[0][0], *rows[0][1:])
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    for r in rows:
+        print("  " + "  ".join(c.ljust(w) for c, w in zip(r[:4], widths)) + "  " + r[4])
     return 0
 
 

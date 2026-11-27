@@ -29,6 +29,7 @@ class Options:
     skip_build: bool = False
     out: Path | None = None
     argv: str = ""
+    all_: bool = False  # --all: nothing to run is a note, not an error
 
 
 def build_dir(project: config.Project, target: config.Target) -> Path:
@@ -135,6 +136,9 @@ def regress(project: config.Project, selections: list[config.Selection], opts: O
     if untested:
         print(f"skipping {len(untested)} target(s) with no tests yet: {', '.join(untested)} (`opendv lint` checks them)")
     if not selections:
+        if opts.all_:
+            print("nothing to run: no target has tests yet")
+            return 0
         raise config.ConfigError("none of the selected targets has tests yet")
     master = opts.master_seed or new_master_seed()
     code_cov = opts.code_cov or project.defaults.code_cov

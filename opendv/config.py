@@ -247,6 +247,45 @@ def load_project(root: Path) -> Project:
     )
 
 
+# -- file lists --------------------------------------------------------------
+
+# Verilator options in a file list that take the next word as their argument.
+_ARG_OPTS = {"-F", "-f", "-v", "-y", "-o", "--top-module", "--top", "-Mdir", "--Mdir"}
+
+
+def filelist_sources(path: Path, _seen: set | None = None) -> list[Path]:
+    """The source files a Verilator file list names, following -F (relative to
+    the nested list) and -f (relative to the working directory, the project
+    root here). Options and +incdir+/+define+ are skipped; // and # start a
+    comment. An empty result means the target has no RTL yet."""
+    _seen = _seen or set()
+    path = path.resolve()
+    if path in _seen or not path.is_file():
+        return []
+    _seen.add(path)
+    words = []
+    for line in path.read_text().splitlines():
+        line = line.split("//", 1)[0]
+        if line.lstrip().startswith("#"):
+            continue
+        words += line.split()
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w in ("-F", "-f") and i + 1 < len(words):
+            base = path.parent if w == "-F" else Path.cwd()
+            out += filelist_sources(base / words[i + 1], _seen)
+            i += 2
+        elif w in _ARG_OPTS:
+            i += 2
+        elif w.startswith(("-", "+")):
+            i += 1
+        else:
+            out.append((path.parent / w).resolve())
+            i += 1
+    return out
+
+
 # -- discovery ---------------------------------------------------------------
 
 def _kind(path: Path) -> str:
