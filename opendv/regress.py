@@ -127,6 +127,15 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
 
 def regress(project: config.Project, selections: list[config.Selection], opts: Options) -> int:
     """`opendv regress`: run the selected targets as one regression. Returns the exit code."""
+    for s in selections:
+        if s.tests and not s.target.modules:
+            raise config.ConfigError(f"target '{s.target.name}' has no tests yet (no dv.tests, or no test file yet)")
+    untested = [s.target.name for s in selections if not s.target.modules]
+    selections = [s for s in selections if s.target.modules]
+    if untested:
+        print(f"skipping {len(untested)} target(s) with no tests yet: {', '.join(untested)} (`opendv lint` checks them)")
+    if not selections:
+        raise config.ConfigError("none of the selected targets has tests yet")
     master = opts.master_seed or new_master_seed()
     code_cov = opts.code_cov or project.defaults.code_cov
     reg = opts.out.resolve() if opts.out else project.results_dir / time.strftime("%Y%m%d-%H%M%S")

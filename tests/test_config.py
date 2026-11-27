@@ -64,7 +64,7 @@ def test_precedence_target_seeds_over_defaults(tmp_path):
 @pytest.mark.parametrize("bad, msg", [
     ("toplevl: x\n", "did you mean 'toplevel'"),
     ("toplevel: x\nrtl: {filelist: rtl/nope.f}\ndv: {tests: [t]}\n", "not found"),
-    ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {}\n", "dv.tests"),
+    ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t], dir: nope}\n", "no tests directory"),
     ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t]}\nseeds: 0\n", "at least 1"),
     ("version: 2\ntoplevel: x\n", "version 2"),
 ])
@@ -164,11 +164,11 @@ def test_tests_glob_expands_to_files_in_dv_tests(tmp_path):
     assert p.targets["blk"].modules == ["test_a", "test_b", "other_mod"]  # sorted, no duplicates, plain names kept
 
 
-def test_tests_glob_matching_nothing_is_an_error(tmp_path):
+@pytest.mark.parametrize("dv", ["", "dv: {}\n", "dv: {tests: ['test_*']}\n", "dv: {tests: ['test_*'], dir: none_yet}\n"])
+def test_a_target_without_tests_yet_loads(tmp_path, dv):
     make_project(tmp_path)
-    (tmp_path / "blk/opendv.yaml").write_text("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: ['nope_*']}\n")
-    with pytest.raises(config.ConfigError, match="matches no file"):
-        config.load_project(tmp_path)
+    (tmp_path / "blk/opendv.yaml").write_text("toplevel: x\nrtl: {filelist: rtl/blk.f}\n" + dv)
+    assert config.load_project(tmp_path).targets["blk"].modules == []
 
 
 def test_plusargs_project_then_target(tmp_path):

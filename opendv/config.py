@@ -10,6 +10,9 @@ A target keeps its verification code under dv/: dv/tests holds the cocotb test m
 (named in `dv.tests`, globs like `test_*` allowed) and dv/env the environment they import; both go on the simulator's
 Python path, followed by `dv.pythonpath` (reuse from other targets).
 
+A target needs only a toplevel and a file list. Until it has tests (no `dv`, or
+`dv.tests` globs that match no file yet) it can be linted but not run.
+
 All paths inside a file are relative to that file. A directory with only a
 target file works as a one-target project.
 """
@@ -153,9 +156,7 @@ def _modules(entries: list[str], tests_dir: Path, path: Path) -> list[str]:
         if not any(c in e for c in "*?["):
             names = [e]
         else:
-            names = sorted(f.stem for f in tests_dir.glob(e + ".py"))
-            if not names:
-                raise ConfigError(f"{path}: dv.tests pattern '{e}' matches no file in {tests_dir}")
+            names = sorted(f.stem for f in tests_dir.glob(e + ".py"))  # none yet is fine: no tests
         out += [n for n in names if n not in out]
     return out
 
@@ -176,14 +177,13 @@ def load_target(tdir: Path) -> Target:
         raise ConfigError(f"{path}: rtl.filelist '{rtl['filelist']}' not found ({filelist})")
     dv = d.get("dv") or {}
     _keys(dv, DV_KEYS, f"{path}: dv")
-    if not dv.get("tests"):
-        raise ConfigError(f"{path}: missing 'dv.tests' (the cocotb test modules)")
     cov = d.get("coverage") or {}
     _keys(cov, COVERAGE_KEYS, f"{path}: coverage")
     sim = d.get("sim") or {}
     _keys(sim, SIM_KEYS, f"{path}: sim")
     dv_dir = (tdir / dv.get("dir", "dv")).resolve()
-    if not (dv_dir / "tests").is_dir():
+    modules = _modules(_str_list(dv.get("tests", []), f"{path}: dv.tests"), dv_dir / "tests", path)
+    if modules and not (dv_dir / "tests").is_dir():
         raise ConfigError(f"{path}: no tests directory at {dv_dir / 'tests'} (dv.dir is '{dv.get('dir', 'dv')}')")
     pypath = [(tdir / p).resolve() for p in _str_list(dv.get("pythonpath", []), f"{path}: dv.pythonpath")]
     for p in pypath:
@@ -195,7 +195,7 @@ def load_target(tdir: Path) -> Target:
         toplevel=str(d["toplevel"]),
         filelist=filelist,
         parameters=dict(rtl.get("parameters") or {}),
-        modules=_modules(_str_list(dv["tests"], f"{path}: dv.tests"), dv_dir / "tests", path),
+        modules=modules,
         dv_dir=dv_dir,
         pythonpath=pypath,
         functional_cov=cov.get("functional"),

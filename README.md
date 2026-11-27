@@ -32,6 +32,7 @@ subsystem that instantiates them, and a chip top).
 
 Two commands run things. **`opendv run`** is for debugging: one test, one seed, waves on.
 **`opendv regress`** is the regression: targets, many tests, many seeds, merged coverage and the dashboard.
+**`opendv lint`** checks the RTL without simulating it.
 
 ```bash
 # debug one test
@@ -48,6 +49,10 @@ opendv regress --all --code-cov               # + Verilator line/toggle/branch c
 opendv regress --all --waves                  # + FST waveforms (off by default; `waves: true` in opendv.yaml, project defaults or a target)
 opendv regress --all --master-seed 123        # replay a regression exactly
 opendv regress top --seed-list 17 99          # fixed seeds
+
+# lint
+opendv lint --all                             # verilator --lint-only -Wall on every target
+opendv lint router                            # one target (or none, from inside it)
 ```
 
 - **`opendv run` keeps everything for a test in one folder:**
@@ -71,6 +76,15 @@ opendv regress top --seed-list 17 99          # fixed seeds
     build_args: [--x-initial, unique]
     plusargs: [+verilator+rand+reset+2]
   ```
+- **`opendv lint` needs no tests.** It runs `verilator --lint-only -Wall` on each target's file
+  list and toplevel, with its `parameters` and `sim.build_args`, prints Verilator's warnings and a
+  line per target (`clean`, or the counts), and exits 1 if any target has a warning or an error.
+  Waive an accepted warning in the RTL, with a comment saying why
+  (`/* verilator lint_off WIDTHTRUNC */` ... `/* verilator lint_on WIDTHTRUNC */`), or in a `.vlt`
+  file in the file list.
+- **A target can start without tests.** It needs only `toplevel` and `rtl.filelist`; with no `dv`
+  key, or a `dv.tests` glob that matches no file yet, it has no tests. `opendv lint` checks it,
+  `opendv targets` lists it, `opendv regress` skips it with a note, and `opendv run` says so.
 - **Run from anywhere in the project.** The wrapper mounts the project root and keeps your
   working directory.
 - **Tests write `coverage.yml`** (cocotb-coverage) into the run directory when a target sets
@@ -79,7 +93,7 @@ opendv regress top --seed-list 17 99          # fixed seeds
 
 ## Layout
 
-`opendv/` is the Python package (`config`, the two flows `run` and `regress`, the `simulator`, `results` and
+`opendv/` is the Python package (`config`, the two flows `run` and `regress`, `lint`, the `simulator`, `results` and
 `coverage` they use, the `report/` dashboard and the `codecov/` code-coverage pages), `docker/` the toolchain image,
 `bin/opendv` the wrapper, `examples/` runnable projects, `tests/` unit tests (`pytest`).
 

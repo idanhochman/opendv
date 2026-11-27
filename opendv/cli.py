@@ -1,6 +1,6 @@
-"""The `opendv` command line: run, regress, targets, report, help.
+"""The `opendv` command line: run, regress, lint, targets, report, help.
 
-Parsing and dispatch only; the work is in run.py and regress.py (the two flows), config.py
+Parsing and dispatch only; the work is in run.py and regress.py (the two flows), lint.py, config.py
 (opendv.yaml, target selection) and report/ (the dashboard).
 """
 
@@ -30,6 +30,8 @@ def cmd_run(args) -> int:
     if len(sel) != 1 or len(sel[0].tests) != 1 or any(c in sel[0].tests[0] for c in "*?["):
         raise config.ConfigError("`opendv run` runs one test: name it TARGET:TEST (or TEST from inside a target "
                                  "directory). For targets, several tests or several seeds use `opendv regress`.")
+    if not sel[0].target.modules:
+        raise config.ConfigError(no_tests(sel[0].target))
     return run(project, sel[0].target, sel[0].tests[0], seed=args.seed, tag=args.tag, waves=args.waves)
 
 
@@ -55,13 +57,25 @@ def cmd_regress(args) -> int:
     return regress(project, sel, opts)
 
 
+def no_tests(t: config.Target) -> str:
+    return (f"target '{t.name}' has no tests yet (no dv.tests, or no test file yet); "
+            f"`opendv lint {t.name}` checks its RTL")
+
+
+def cmd_lint(args) -> int:
+    from .lint import lint
+
+    project, current = config.find(Path.cwd())
+    return lint(project, config.resolve(project, current, args.selectors, args.all))
+
+
 def cmd_targets(args) -> int:
     project, current = config.find(Path.cwd())
     print(f"project {project.name}  ({project.root})")
     for t in project.targets.values():
         seeds = project.seeds_for(t)
         print(f"  {'*' if current and t.name == current.name else ' '} {t.name:<12} {t.toplevel:<20} "
-              f"tests: {', '.join(t.modules):<28} seeds: {seeds}")
+              f"tests: {', '.join(t.modules) or '(none yet)':<28} seeds: {seeds}")
     return 0
 
 
@@ -82,6 +96,7 @@ target. A bare TEST name means a test of the target you are standing in."""
 COMMANDS = {
     "run": "build and run ONE test with one seed, for debugging (waves on)",
     "regress": "a regression: many tests and seeds, merged coverage, the dashboard",
+    "lint": "Verilator's static checks on targets' RTL (no tests needed)",
     "targets": "list the project's targets, their toplevels and tests",
     "report": "regenerate the dashboard",
     "help": "show help for a command",
@@ -98,6 +113,7 @@ MAIN_EXAMPLES = _table("examples", [
     ("opendv targets", "list the project's targets"),
     ("opendv run fabric:test_irq_routing", "debug one test: random seed, waves on"),
     ("opendv regress --all --seeds 4", "the whole project, 4 random seeds per test"),
+    ("opendv lint --all", "lint every target's RTL"),
     ("opendv report", "rebuild the dashboard (regress/index.html)"),
     ("opendv help run", "help for one command (same as: opendv run --help)"),
 ])
@@ -124,6 +140,18 @@ REGRESS_EXAMPLES = _table("examples", [
     ("opendv regress --all --master-seed 123", "replay a regression exactly"),
     ("opendv regress top --seed-list 17 99", "fixed seeds"),
     ("opendv regress --all --code-cov --waves", "with code coverage and waveforms"),
+])
+
+
+LINT_HELP = """Run verilator --lint-only -Wall on each target's file list and toplevel, with its
+parameters and sim.build_args. Works before a target has tests; writes nothing. Exits 1 if any
+target has a warning or an error. Waive an accepted warning in the RTL
+(/* verilator lint_off RULE */ with a comment saying why) or in a .vlt file in the file list."""
+
+LINT_EXAMPLES = _table("examples", [
+    ("opendv lint --all", "every target"),
+    ("opendv lint router regfile", "two targets"),
+    ("opendv lint", "the target you are standing in"),
 ])
 
 
@@ -157,6 +185,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     r.add_argument("--skip-build", action="store_true", help="reuse the previous build")
     r.add_argument("--out", type=Path, help="write this regression here instead of <results_dir>/<timestamp>")
     r.set_defaults(fn=cmd_regress)
+
+    li = sub.add_parser("lint", description=LINT_HELP, epilog=LINT_EXAMPLES, formatter_class=raw)
+    li.add_argument("selectors", nargs="*", metavar="TARGET", help="targets to lint (default: the current target)")
+    li.add_argument("--all", action="store_true", help="every target in the project")
+    li.set_defaults(fn=cmd_lint)
 
     t = sub.add_parser("targets", description="List the project's targets, their toplevels, tests and seeds. A * marks "
                                               "the target you are standing in.")
