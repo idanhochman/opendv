@@ -1,6 +1,7 @@
 """Verilator through the cocotb runner: build a target, list its tests, run one simulator process."""
 
 import re
+import subprocess
 import sys
 import time
 import traceback
@@ -45,16 +46,37 @@ def sim_plusargs(spec: dict, seed: int | None) -> list[str]:
     return [*spec.get("plusargs", []), *([f"+verilator+seed+{seed}"] if seed else [])]
 
 
-def simulate(spec: dict, run_dir: Path, *, test_filter: str | None, seed: int | None, env: dict, waves: bool) -> str | None:
+TIMED_OUT = "timed out"
+
+
+def _with_timeout(runner, secs: float):
+    """Make the runner's simulator commands stop after `secs` of wall-clock time. cocotb runs
+    them with a plain subprocess.run (Runner._execute_cmds) and has no limit of its own;
+    subprocess.run kills the process when the time is up."""
+    def execute_cmds(cmds, cwd, stdout=None):
+        for cmd in cmds:
+            r = subprocess.run(cmd, cwd=cwd, env=runner.env, check=False, stdout=stdout,
+                               stderr=None if stdout is None else subprocess.STDOUT, timeout=secs)
+            if r.returncode != 0:
+                raise RuntimeError(f"Command failed with return code: {r.returncode}")
+    runner._execute_cmds = execute_cmds
+
+
+def simulate(spec: dict, run_dir: Path, *, test_filter: str | None, seed: int | None, env: dict, waves: bool,
+             timeout_s: float | None = None) -> str | None:
     """One simulator process; returns an error text, or None. cocotb raises
-    RuntimeError when a test failed, which is a result, not an opendv error."""
+    RuntimeError when a test failed, which is a result, not an opendv error.
+    With timeout_s, a run still going after that many seconds is killed (an error)."""
     from cocotb_tools.runner import get_runner
 
     run_dir.mkdir(parents=True, exist_ok=True)
     for p in reversed(spec["sys_path"]):  # cocotb's runner forwards sys.path
         sys.path.insert(0, p)
+    runner = get_runner("verilator")
+    if timeout_s:
+        _with_timeout(runner, timeout_s)
     try:
-        get_runner("verilator").test(
+        runner.test(
             hdl_toplevel=spec["toplevel"],
             hdl_toplevel_lang="verilog",  # runner.test() otherwise needs build() state from the same process
             test_module=spec["modules"],
@@ -69,6 +91,10 @@ def simulate(spec: dict, run_dir: Path, *, test_filter: str | None, seed: int | 
             waves=waves,
         )
         return None
+    except subprocess.TimeoutExpired:
+        from .config import fmt_duration
+        return (f"{TIMED_OUT} after {fmt_duration(timeout_s)}: the run was stopped "
+                "(set `timeout:` for the test, target or project in opendv.yaml)")
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         if not (run_dir / "results.xml").exists():

@@ -17,7 +17,7 @@ from .report import build_site
 from .results import fill_result
 from .run import repro_cmd
 from .seeds import draw_seeds, new_master_seed
-from .simulator import list_target, simulate, test_filter
+from .simulator import list_target, simulate
 
 
 @dataclass
@@ -35,8 +35,14 @@ class Options:
     all_: bool = False  # --all: nothing to run is a note, not an error
 
 
-def use_waves(project: config.Project, target: config.Target, opts: Options) -> bool:
-    return opts.waves if opts.waves is not None else project.waves_for(target)
+def use_waves(project: config.Project, target: config.Target, opts: Options, e: config.TestEntry | None = None) -> bool:
+    """Does this run dump waves: --waves/--no-waves, else the test's, target's or project's setting."""
+    return opts.waves if opts.waves is not None else project.waves_for(target, e)
+
+
+def build_waves(project: config.Project, target: config.Target, opts: Options) -> bool:
+    """Does the target's build need waveform support: if any of its runs may dump."""
+    return opts.waves if opts.waves is not None else project.build_waves(target)
 
 
 def run_test(spec: dict) -> dict:
@@ -45,8 +51,10 @@ def run_test(spec: dict) -> dict:
     run_dir = Path(spec["run_dir"])
     t0 = time.monotonic()
     err = simulate(spec, run_dir, test_filter="^" + re.escape(spec["fullname"]) + "$", seed=spec["seed"],
-                    env={"OPENDV_SEED": str(spec["seed"]), "OPENDV_RUN_DIR": str(run_dir)}, waves=spec["waves"])
-    return {"target": spec["target"], "test": spec["test"], "fullname": spec["fullname"], "seed": spec["seed"],
+                    env={"OPENDV_SEED": str(spec["seed"]), "OPENDV_RUN_DIR": str(run_dir)}, waves=spec["waves"],
+                    timeout_s=spec.get("timeout_s"))
+    return {"target": spec["target"], "test": spec["test"], "func": spec["func"], "fullname": spec["fullname"],
+            "seed": spec["seed"],
             "run_dir": str(run_dir), "wall_s": time.monotonic() - t0, "runner_error": err, "t0": t0, "t1": time.monotonic()}
 
 
@@ -102,7 +110,7 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
         print("FAILURES")
     for r in bad:
         rd = Path(r["run_dir"])
-        waves = f"   waves: {rd / 'dump.fst'}" if use_waves(project, target, opts) else ""
+        waves = f"   waves: {rd / 'dump.fst'}" if (rd / "dump.fst").exists() else ""
         print(f"  {r['test']} seed {r['seed']}: {r['status']}{waves}\n      log: {rd / 'sim.log'}")
         print(f"      detected @ {r.get('detected_ns', r['sim_ns']):>7.0f} ns  {r['message']}")
         print(f"      repro: {repro_cmd(target.name, r['test'], r['seed'])}")
@@ -124,6 +132,7 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
     summary = {
         "target": target.name, "toplevel": target.toplevel, "master_seed": master, "seed_mode": seed_mode,
         "tests": tests, "seeds": seeds,
+        "seeds_override": opts.seeds,  # None: each test's seeds came from opendv.yaml
         "wall_s": wall, "testcase": ", ".join(filt) if filt else None,
         "functional_configured": bool(target.functional_cov),
         "waves": use_waves(project, target, opts),
@@ -172,7 +181,7 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
     t_start = time.monotonic()
     print(f"building {len(targets)} target(s): {', '.join(t.name for t in targets)}", flush=True)
     with ThreadPoolExecutor(max_workers=max(1, min(len(targets), opts.jobs))) as pool:
-        got = list(pool.map(lambda t: buildcache.get(project, t, code_cov=code_cov, waves=use_waves(project, t, opts),
+        got = list(pool.map(lambda t: buildcache.get(project, t, code_cov=code_cov, waves=build_waves(project, t, opts),
                                                      rebuild=opts.rebuild, build_only_if_missing=not opts.skip_build),
                             targets))
     builds: dict[str, Path] = {}
@@ -199,6 +208,7 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
             list_target, [{**base(t), "list_dir": str(reg / "_list" / t.name)} for t in targets])}
     shutil.rmtree(reg / "_list", ignore_errors=True)
     plan: dict[str, dict] = {}
+    active = []
     for s in selections:
         t = s.target
         if listed[t.name]["error"]:
@@ -209,27 +219,48 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
         if dup:  # results, seeds and the dashboard are keyed by the short test name
             print(f"\n{t.name}: test name(s) defined in more than one module: {', '.join(dup)}", file=sys.stderr)
             return 2
-        flt = test_filter(s.tests)
-        full = [f for f in listed[t.name]["names"] if not flt or re.search(flt, f)]
-        if not full:
-            print(f"\nno test of {t.name} matches {', '.join(s.tests)} (tests: "
-                  f"{', '.join(f.rsplit('.', 1)[1] for f in listed[t.name]['names'])})", file=sys.stderr)
-            return 2
-        names = [f.rsplit(".", 1)[1] for f in full]
-        spec = opts.seeds if opts.seeds is not None else project.seeds_for(t)
+        full_of = dict(zip(shorts, listed[t.name]["names"]))
+        try:
+            all_units = config.units(t, shorts)  # a dv.tests entry naming no test function is an error here
+        except config.ConfigError:
+            shutil.rmtree(reg, ignore_errors=True)
+            raise
+        chosen = [u for u in all_units if config.selected(u, s.tests)]
+        skipped = [u.name for u in all_units if u.skip and u not in chosen]
+        if skipped:
+            print(f"  {t.name}: not running {', '.join(skipped)} (skip: true; name it to run it)", flush=True)
+        if not chosen:
+            if s.tests:
+                print(f"\nno test of {t.name} matches {', '.join(s.tests)} (tests: "
+                      f"{', '.join(u.name for u in all_units)})", file=sys.stderr)
+                return 2
+            continue  # every test of the target is skip: true
+        specs_ = {u.name: opts.seeds if opts.seeds is not None else project.seeds_for(t, u) for u in chosen}
+        modes = {"list" if isinstance(v, list) else "random" for v in specs_.values()}
         plan[t.name] = {
-            "tests": names, "full": dict(zip(names, full)), "mode": "list" if isinstance(spec, list) else "random",
+            "tests": [u.name for u in chosen], "units": {u.name: u for u in chosen},
+            "full": {u.name: full_of[u.func] for u in chosen},
+            "mode": modes.pop() if len(modes) == 1 else "mixed",
             # every test draws its own seeds, a pure function of (master seed, target, test)
-            "seeds": {n_: list(spec) if isinstance(spec, list) else draw_seeds(master, f"{t.name}:{n_}", spec)
-                      for n_ in names}}
+            "seeds": {n_: list(v) if isinstance(v, list) else draw_seeds(master, f"{t.name}:{n_}", v)
+                      for n_, v in specs_.items()}}
+        active.append(s)
+    selections = active
+    if not selections:
+        print("nothing to run: every selected test is skip: true")
+        shutil.rmtree(reg, ignore_errors=True)
+        return 0
 
     specs, by_target = [], {}
     for s in selections:
         t = s.target
         for name in plan[t.name]["tests"]:
+            u = plan[t.name]["units"][name]
             for seed in plan[t.name]["seeds"][name]:
-                specs.append({**base(t), "test": name, "fullname": plan[t.name]["full"][name], "seed": seed,
-                              "run_dir": str(reg / t.name / name / f"seed_{seed}"), "waves": use_waves(project, t, opts)})
+                specs.append({**base(t), "plusargs": project.plusargs_for(t, u), "test": name, "func": u.func,
+                              "fullname": plan[t.name]["full"][name], "seed": seed,
+                              "run_dir": str(reg / t.name / name / f"seed_{seed}"),
+                              "waves": use_waves(project, t, opts, u), "timeout_s": project.timeout_for(t, u)})
     print(f"running {len(specs)} simulator run(s) on {opts.jobs} worker(s) -> {reg}", flush=True)
     with ProcessPoolExecutor(max_workers=opts.jobs) as pool:
         futures = [pool.submit(run_test, sp) for sp in specs]
@@ -250,7 +281,7 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
     wall = time.monotonic() - t_start
     (reg / "regression.json").write_text(json.dumps({
         "id": reg.name, "created": time.strftime("%Y-%m-%d %H:%M:%S"), "master_seed": master, "argv": opts.argv,
-        "project": project.name, "wall_s": wall, "targets": [t.name for t in targets],
+        "project": project.name, "wall_s": wall, "targets": [s.target.name for s in selections],
     }, indent=2))
 
     bad = [s["target"] for s in summaries if any(r["status"] in ("fail", "error") for r in s["runs"])]

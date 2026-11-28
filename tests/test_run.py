@@ -36,6 +36,7 @@ def test_replay_command_for_one_seed():
     (["run", "blk:test_*"], "runs one test"),           # a pattern
     (["run", "blk:test_x", "--tag", "a/b"], "--tag"),   # a tag that is not a folder-name
     (["run", "blk:test_x", "--seed", "0"], "--seed"),
+    (["regress", "blk", "--seed-list", "0", "1"], "seed 0"),
     (["run", "nope:test_x"], "unknown target"),
 ])
 def test_run_rejects_what_is_not_one_test(tmp_path, monkeypatch, capsys, argv, msg):

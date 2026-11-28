@@ -139,7 +139,9 @@ def p_overview(r: Run) -> str:
     else:
         msg = ""
     sel = f'{r.target}:{r.s["testcase"]}' if r.s.get("testcase") else r.target
-    if r.s.get("seed_mode") == "list":  # fixed seeds: every test ran the same list
+    if "seeds_override" in r.s and r.s["seeds_override"] is None:  # seeds from opendv.yaml, per test
+        cmd = f'opendv regress {sel} --master-seed {r.s["master_seed"]}{replay_flags(r)}'
+    elif r.s.get("seed_mode") == "list":  # fixed seeds: every test ran the same list
         cmd = replay_cmd(r, sel, [x["seed"] for x in r.test_results(r.names[0])])
     else:  # random seeds: the master seed regenerates every test's seeds
         cmd = f'opendv regress {sel} --master-seed {r.s["master_seed"]} --seeds {r.seeds_per_test}{replay_flags(r)}'

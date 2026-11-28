@@ -24,7 +24,7 @@ def cmd_run(args) -> int:
     if not TAG.match(args.tag):
         raise config.ConfigError(f"--tag '{args.tag}': use letters, digits, '.', '_' or '-'")
     if args.seed is not None and args.seed < 1:
-        raise config.ConfigError("--seed must be at least 1")
+        raise config.ConfigError(f"--seed: {config.ZERO_SEED}")
     project, current = config.find(Path.cwd())
     sel = config.resolve(project, current, [args.test])
     if len(sel) != 1 or len(sel[0].tests) != 1 or any(c in sel[0].tests[0] for c in "*?["):
@@ -41,6 +41,8 @@ def cmd_regress(args) -> int:
     project, current = config.find(Path.cwd())
     sel = config.resolve(project, current, args.selectors, args.all)
     if args.seed_list:
+        if min(args.seed_list) < 1:
+            raise config.ConfigError(f"--seed-list: {config.ZERO_SEED}")
         seeds = args.seed_list
     elif args.seeds is not None:
         if args.seeds < 1:
@@ -72,7 +74,7 @@ def cmd_lint(args) -> int:
 def cmd_targets(args) -> int:
     project, current = config.find(Path.cwd())
     print(f"project {project.name}  ({project.root})")
-    rows = [("target", "toplevel", "rtl", "tests", "seeds")]
+    rows = [("target", "toplevel", "rtl", "test files", "seeds")]
     for t in project.targets.values():
         n = len(config.filelist_sources(t.filelist))
         rows.append((("* " if current and t.name == current.name else "  ") + t.name, t.toplevel,
@@ -83,6 +85,13 @@ def cmd_targets(args) -> int:
     for r in rows:
         print("  " + "  ".join(c.ljust(w) for c, w in zip(r[:4], widths)) + "  " + r[4])
     return 0
+
+
+def cmd_tests(args) -> int:
+    from .tests_cmd import tests
+
+    project, current = config.find(Path.cwd())
+    return tests(project, config.resolve(project, current, args.selectors, args.all))
 
 
 def cmd_report(args) -> int:
@@ -103,7 +112,8 @@ COMMANDS = {
     "run": "build and run ONE test with one seed, for debugging (waves on)",
     "regress": "a regression: many tests and seeds, merged coverage, the dashboard",
     "lint": "Verilator's static checks on targets' RTL (no tests needed)",
-    "targets": "list the project's targets, their toplevels and tests",
+    "targets": "list the project's targets, their toplevels and test files",
+    "tests": "list the tests run and regress take, with each one's settings",
     "report": "regenerate the dashboard",
     "help": "show help for a command",
 }
@@ -120,6 +130,7 @@ MAIN_EXAMPLES = _table("examples", [
     ("opendv run fabric:test_irq_routing", "debug one test: random seed, waves on"),
     ("opendv regress --all --seeds 4", "the whole project, 4 random seeds per test"),
     ("opendv lint --all", "lint every target's RTL"),
+    ("opendv tests fp16_mul", "the tests of a target, with their seeds, timeout and plusargs"),
     ("opendv report", "rebuild the dashboard (regress/index.html)"),
     ("opendv help run", "help for one command (same as: opendv run --help)"),
 ])
@@ -206,9 +217,17 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     li.add_argument("--all", action="store_true", help="every target in the project")
     li.set_defaults(fn=cmd_lint)
 
-    t = sub.add_parser("targets", description="List the project's targets, their toplevels, tests and seeds. A * marks "
-                                              "the target you are standing in.")
+    t = sub.add_parser("targets", description="List the project's targets, their toplevels, test files and seeds. A * "
+                                              "marks the target you are standing in. `opendv tests` lists the tests.")
     t.set_defaults(fn=cmd_targets)
+
+    te = sub.add_parser("tests", description="List the tests that `run` and `regress` take: each test function, or "
+                        "the dv.tests entries it runs as, with its seeds, timeout, own plusargs and skip. Builds the "
+                        "target if needed (cocotb finds tests inside a simulator).")
+    te.add_argument("selectors", nargs="*", metavar="SELECTOR", help="target or target:test (glob ok); default: the "
+                    "current target")
+    te.add_argument("--all", action="store_true", help="every target in the project")
+    te.set_defaults(fn=cmd_tests)
 
     p = sub.add_parser("report", description="Regenerate the dashboard over all regressions under results_dir. Only "
                                              "missing pages are rebuilt unless --rebuild-all.")

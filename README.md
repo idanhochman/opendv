@@ -54,6 +54,10 @@ opendv regress top --seed-list 17 99          # fixed seeds
 # lint
 opendv lint --all                             # verilator --lint-only -Wall on every target
 opendv lint router                            # one target (or none, from inside it)
+
+# what there is
+opendv targets                                # targets, toplevels, test files
+opendv tests fabric                           # the tests run and regress take, with their settings
 ```
 
 - **`opendv run` keeps a test's results in one folder:**
@@ -86,6 +90,41 @@ opendv lint router                            # one target (or none, from inside
     build_args: [--x-initial, unique]
     plusargs: [+verilator+rand+reset+2]
   ```
+- **A test can have its own settings.** An entry of `dv.tests` is a module name or glob, as
+  usual, or a test function with settings under it. A function listed several times runs once per
+  entry, each under its own `name`:
+
+  ```yaml
+  dv:
+    tests:
+      - test_*                       # every other test, the target's settings
+      - test_traffic:
+          name: traffic_burst
+          plusargs: [+MODE=burst, +LEN=16]   # after the project's and the target's
+      - test_traffic:
+          name: traffic_random
+          plusargs: [+MODE=random]
+          seeds: 20                  # a count or a list, as for a target
+      - test_long:
+          timeout: 2h
+          waves: false
+          skip: true                 # not in a regression unless named; `opendv run` runs it
+  ```
+
+  - A test listed with settings runs only as its entries; a glob that also matches it doesn't add
+    another run. `regress blk:test_traffic` runs both of its entries; `run` takes an entry's name
+    (`opendv run blk:traffic_burst --seed 5`), and its repro lines name the entry too.
+  - Mistakes are errors: a function listed twice without names, two entries with one name, or an
+    entry naming no test function (a rename or a typo).
+  - The test reads its plusargs from `cocotb.plusargs` (`int(cocotb.plusargs.get("LEN", 8))`).
+  - `build_args` stay per target: a target's tests share one build.
+- **Every run has a time limit**: 1 hour unless `timeout:` (`90s`, `30m`, `2h`, or `none`) is set
+  in the project's `defaults`, a target or a test entry. A run still going is stopped and reported
+  as an error ("timed out after 30m"), with its repro line, and the regression goes on.
+- **`opendv tests [TARGET]`** lists the names `run` and `regress` take, with each one's function,
+  seeds, timeout, own plusargs and skip. `opendv targets` lists the test *files*.
+- **Seeds start at 1.** Verilator treats `+verilator+seed+0` as "pick a random seed", so a run
+  with seed 0 couldn't be replayed: `--seed`, `--seed-list` and `seeds:` lists refuse 0.
 - **`opendv lint` needs no tests.** It runs `verilator --lint-only -Wall` on each target's file
   list and toplevel, with its `parameters` and `sim.build_args`, prints Verilator's warnings and a
   line per target (`clean`, or the counts, and how many files it read), and exits 1 if any target
@@ -108,7 +147,7 @@ opendv lint router                            # one target (or none, from inside
 
 ## Layout
 
-`opendv/` is the Python package (`config`, the two flows `run` and `regress`, `lint`, the `simulator`, `results` and
+`opendv/` is the Python package (`config`, the two flows `run` and `regress`, `lint`, `tests_cmd`, the `buildcache`, the `simulator`, `results` and
 `coverage` they use, the `report/` dashboard and the `codecov/` code-coverage pages), `docker/` the toolchain image,
 `bin/opendv` the wrapper, `examples/` runnable projects, `tests/` unit tests (`pytest`).
 

@@ -62,5 +62,5 @@ def test_targets_has_headers_and_shows_rtl(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(make_project(tmp_path))
     assert cli.main(["targets"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[1].split() == ["target", "toplevel", "rtl", "tests", "seeds"]
+    assert lines[1].split() == ["target", "toplevel", "rtl", "test", "files", "seeds"]
     assert "2 files" in lines[2] and "(none yet)" in lines[3]

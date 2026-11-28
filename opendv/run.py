@@ -31,11 +31,12 @@ def run(project: config.Project, target: config.Target, test: str, *, seed: int 
     the old results next to it. The compiled model comes from the build cache (buildcache.py), so
     the target compiles only when its sources or settings changed, or with rebuild.
     Returns 0 on pass, 1 on a failing test, 2 on any other problem."""
+    entry = config.entry_for(target, test)  # a dv.tests entry's settings, by its name
     with ExitStack() as held:  # the build stays locked until the run is over
-        return _run(project, target, test, seed=seed, tag=tag, waves=waves, rebuild=rebuild, held=held)
+        return _run(project, target, test, entry, seed=seed, tag=tag, waves=waves, rebuild=rebuild, held=held)
 
 
-def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -> int:
+def _run(project, target, test, entry: config.TestEntry, *, seed, tag, waves, rebuild, held: ExitStack) -> int:
     seed = seed or new_master_seed()
     d = sim_run_dir(project, target, test, tag)
     if (d / "Vtop.mk").exists():  # a run folder from before the build cache: its own compiled model
@@ -44,6 +45,10 @@ def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -
     for stale in ("results.xml", "sim.log", "dump.fst", "coverage.yml"):
         (d / stale).unlink(missing_ok=True)
     print(f"{target.name}:{test}   seed {seed}   tag {tag}   waves {'on' if waves else 'off'}\n  dir: {d}", flush=True)
+    if entry.name != entry.func or entry.plusargs or entry.timeout_s is not None:
+        lim = project.timeout_for(target, entry)
+        print(f"  dv.tests entry: function {entry.func}, plusargs {' '.join(entry.plusargs) or '(none)'}, "
+              f"timeout {config.fmt_duration(lim) if lim else 'none'}", flush=True)
 
     build, err = buildcache.get(project, target, code_cov=False, waves=waves, rebuild=rebuild)
     if err:
@@ -55,9 +60,10 @@ def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -
 
     spec = {"target": target.name, "toplevel": target.toplevel, "modules": target.modules,
             "sys_path": [str(p) for p in target.sys_path], "build_dir": str(build.dir),
-            "plusargs": project.plusargs_for(target)}
-    err = simulate(spec, d, test_filter=rf"^\w+\.{re.escape(test)}$", seed=seed,
-                    env={"OPENDV_SEED": str(seed), "OPENDV_RUN_DIR": str(d)}, waves=waves)
+            "plusargs": project.plusargs_for(target, entry)}
+    err = simulate(spec, d, test_filter=rf"^\w+\.{re.escape(entry.func)}$", seed=seed,
+                    env={"OPENDV_SEED": str(seed), "OPENDV_RUN_DIR": str(d)}, waves=waves,
+                    timeout_s=project.timeout_for(target, entry))
     found = parse_results(d)
     if len(found) != 1:
         if found:
@@ -66,8 +72,8 @@ def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -
             listed = list_target({**spec, "list_dir": str(d / "_list")})
             shutil.rmtree(d / "_list", ignore_errors=True)
             names = [f.rsplit(".", 1)[1] for f in listed["names"]]
-            if names and test not in names:
-                print(f"\nno test '{test}' in {target.name} (tests: {', '.join(names)})", file=sys.stderr)
+            if names and entry.func not in names:
+                print(f"\nno test '{entry.func}' in {target.name} (tests: {', '.join(names)})", file=sys.stderr)
                 shutil.rmtree(d, ignore_errors=True)  # nothing worth keeping: a mistyped name
                 try:
                     d.parent.rmdir()
@@ -77,7 +83,7 @@ def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -
                 print(f"\nthe simulator produced no result for {test}:\n{err}\nlog: {d / 'sim.log'}", file=sys.stderr)
         return 2
 
-    r = {"run_dir": str(d), "test": test, "runner_error": err}
+    r = {"run_dir": str(d), "test": test, "func": entry.func, "runner_error": err}
     fill_result(r)
     status = r["status"].upper()
     print(f"\n{status}  {test}   seed {seed}   sim time {r['sim_ns']:.0f} ns")

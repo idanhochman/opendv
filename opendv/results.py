@@ -77,12 +77,13 @@ def fill_result(r: dict) -> None:
     """Read one finished run's results.xml / sim.log into the run record."""
     rd = Path(r["run_dir"])
     found = parse_results(rd)
-    t = next((x for x in found if x["name"] == r["test"]), found[0] if found else None)
+    func = r.get("func", r["test"])  # an entry's name may differ from its test function's
+    t = next((x for x in found if x["name"] == func), found[0] if found else None)
     if t is None:
         r.update(status="error", sim_ns=0.0, message=(r.get("runner_error") or "no results.xml").splitlines()[0])
         return
     r.update(status=t["status"], sim_ns=t["sim_ns"], message=t["message"])
-    fail = parse_log_failures(rd).get(r["test"])
+    fail = parse_log_failures(rd).get(func)
     if t["status"] == "fail" and fail:
         r["message"] = fail["message"] or r["message"]
         r["detected_ns"] = fail["at_ns"]

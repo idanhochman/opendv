@@ -66,6 +66,7 @@ def test_precedence_target_seeds_over_defaults(tmp_path):
     ("toplevel: x\nrtl: {filelist: rtl/nope.f}\ndv: {tests: [t]}\n", "not found"),
     ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t], dir: nope}\n", "no tests directory"),
     ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t]}\nseeds: 0\n", "at least 1"),
+    ("toplevel: x\nrtl: {filelist: rtl/blk.f}\ndv: {tests: [t]}\nseeds: [0, 5]\n", "seed 0"),
     ("version: 2\ntoplevel: x\n", "version 2"),
 ])
 def test_target_validation(tmp_path, bad, msg):
