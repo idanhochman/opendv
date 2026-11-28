@@ -39,7 +39,8 @@ Two commands run things. **`opendv run`** is for debugging: one test, one seed, 
 opendv run fabric:test_irq_routing            # random seed (printed); waves on
 cd fabric && opendv run test_irq_routing      # a test of the target you are standing in
 opendv run fabric:test_irq_routing --seed 17  # replay a seed
-opendv run fabric:test_irq_routing --tag 2    # keep the previous results, build and run afresh
+opendv run fabric:test_irq_routing --tag 2    # keep the previous results, run again next to them
+opendv run fabric:test_irq_routing --rebuild  # compile even if the cached build is up to date
 opendv run fabric:test_irq_routing --no-waves
 
 # regress
@@ -55,15 +56,24 @@ opendv lint --all                             # verilator --lint-only -Wall on e
 opendv lint router                            # one target (or none, from inside it)
 ```
 
-- **`opendv run` keeps everything for a test in one folder:**
-  `<project>/sim/<target>/<test>/build_<tag>/` holds the compiled model, `sim.log`, `results.xml`,
-  `dump.fst` and `coverage.yml`. The default tag is `1`, so running again overwrites it; pass
-  `--tag <tag>` for a fresh build and fresh results next to it. Each test compiles its own copy of
-  the design the first time. Nothing is added to the regression history or the dashboard.
+- **`opendv run` keeps a test's results in one folder:**
+  `<project>/sim/<target>/<test>/build_<tag>/` holds `sim.log`, `results.xml`, `dump.fst` and
+  `coverage.yml`. The default tag is `1`, so running again overwrites it; pass `--tag <tag>` for
+  fresh results next to it. Nothing is added to the regression history or the dashboard.
+- **A target compiles only when something it depends on changed.** Compiled models are cached in
+  `<project>/sim/_build/<target>/`, shared by `run` and `regress`. A build is reused while its
+  settings (build args, parameters, waves, code coverage, the Verilator and cocotb versions) are
+  the same and every file Verilator read for it (file lists, sources, `` `include `` files) has the
+  same contents. A waves build and a no-waves build are separate entries. The two newest builds
+  per settings are kept, never one that a run is using; one compile at a time runs per target and
+  settings, and a second caller waits for it. `--rebuild` compiles anyway; `regress --skip-build`
+  never compiles and fails if a build is missing or out of date.
 - **Every regression test runs in its own simulator process**, once per seed, so each starts from
   power-on and has its own log, waveform and coverage. Seeds are random by default and drawn per
   test; the master seed and every seed are recorded, and each failure in the dashboard has a
   one-test repro command (`opendv run`).
+  `regress` prints a line as each run finishes (`[12/96] PASS  router:test_x  seed 123  4.1s`);
+  a failure prints its message, log and repro command at once, and again in the final summary.
 - **The seed reaches the RTL too.** Every simulation gets `+verilator+seed+<seed>`, the same
   seed cocotb's Python `random` gets, so the design's own randomness (`$urandom`, random
   initial values) replays with the test.

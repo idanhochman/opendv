@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opendv"
-version = "0.1.2"
+version = "0.1.3"
 description = "Plug-and-play open-source design verification stack: Verilator + cocotb + regression, coverage and dashboard"
 readme = "README.md"
 license = { text = "Apache-2.0" }

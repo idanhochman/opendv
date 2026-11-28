@@ -9,6 +9,14 @@ from pathlib import Path
 from . import config
 
 
+def verilator_args(project: config.Project, target: config.Target, *, code_cov: bool, waves: bool) -> list[str]:
+    """The compile's own arguments (cocotb's runner adds its fixed ones)."""
+    args = ["-F", str(target.filelist), *(["--trace-fst"] if waves else []), *project.build_args_for(target)]
+    if code_cov:
+        args += ["--coverage-line", "--coverage-toggle"]
+    return args
+
+
 def build_target(project: config.Project, target: config.Target, bdir: Path, *, code_cov: bool,
                  waves: bool) -> tuple[str, float, str | None]:
     """Compile the target into `bdir`. Returns (target name, seconds, error text or None)."""
@@ -16,9 +24,7 @@ def build_target(project: config.Project, target: config.Target, bdir: Path, *, 
 
     t0 = time.monotonic()
     bdir.mkdir(parents=True, exist_ok=True)
-    args = ["-F", str(target.filelist), *(["--trace-fst"] if waves else []), *project.build_args_for(target)]
-    if code_cov:
-        args += ["--coverage-line", "--coverage-toggle"]
+    args = verilator_args(project, target, code_cov=code_cov, waves=waves)
     try:
         get_runner("verilator").build(
             sources=[], hdl_toplevel=target.toplevel, parameters=target.parameters,

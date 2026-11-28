@@ -206,7 +206,8 @@ def test_regress_and_run_specs_carry_plusargs(tmp_path, monkeypatch):
         seen["seed"] = kw["seed"]
         return "stop"
     from opendv import run
-    monkeypatch.setattr(run, "build_target", lambda *a, **k: ("blk", 0.0, None))
+    from opendv import buildcache
+    monkeypatch.setattr(run.buildcache, "get", lambda *a, **k: (buildcache.Build(tmp_path, True, 0.0), None))
     monkeypatch.setattr(run, "simulate", fake_simulate)
     run.run(p, p.targets["blk"], "test_blk", seed=5)
     assert seen == {"plusargs": ["+p"], "seed": 5}

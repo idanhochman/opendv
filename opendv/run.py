@@ -2,13 +2,14 @@
 
 import re
 import shutil
+from contextlib import ExitStack
 import sys
 from pathlib import Path
 
-from . import config
+from . import buildcache, config
 from .results import fill_result, parse_results
 from .seeds import new_master_seed
-from .simulator import build_target, list_target, simulate
+from .simulator import list_target, simulate
 
 
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -24,25 +25,36 @@ def repro_cmd(target: str, test: str, seed: int, tag: str = "1", waves: bool = T
 
 
 def run(project: config.Project, target: config.Target, test: str, *, seed: int | None = None,
-            tag: str = "1", waves: bool = True) -> int:
-    """`opendv run`: build the target and run one test with one seed, all inside
-    <project>/sim/<target>/<test>/build_<tag>/. The same tag reuses (and overwrites) that folder; a new
-    tag compiles and runs in a fresh one. Returns 0 on pass, 1 on a failing test, 2 on any other problem."""
+            tag: str = "1", waves: bool = True, rebuild: bool = False) -> int:
+    """`opendv run`: run one test with one seed; its results go in
+    <project>/sim/<target>/<test>/build_<tag>/. The same tag overwrites that folder; a new tag keeps
+    the old results next to it. The compiled model comes from the build cache (buildcache.py), so
+    the target compiles only when its sources or settings changed, or with rebuild.
+    Returns 0 on pass, 1 on a failing test, 2 on any other problem."""
+    with ExitStack() as held:  # the build stays locked until the run is over
+        return _run(project, target, test, seed=seed, tag=tag, waves=waves, rebuild=rebuild, held=held)
+
+
+def _run(project, target, test, *, seed, tag, waves, rebuild, held: ExitStack) -> int:
     seed = seed or new_master_seed()
     d = sim_run_dir(project, target, test, tag)
+    if (d / "Vtop.mk").exists():  # a run folder from before the build cache: its own compiled model
+        shutil.rmtree(d)
     d.mkdir(parents=True, exist_ok=True)
     for stale in ("results.xml", "sim.log", "dump.fst", "coverage.yml"):
         (d / stale).unlink(missing_ok=True)
     print(f"{target.name}:{test}   seed {seed}   tag {tag}   waves {'on' if waves else 'off'}\n  dir: {d}", flush=True)
 
-    _, secs, err = build_target(project, target, d, code_cov=False, waves=waves)
+    build, err = buildcache.get(project, target, code_cov=False, waves=waves, rebuild=rebuild)
     if err:
         print(f"\nBUILD ERROR in {target.name}:\n{err}", file=sys.stderr)
         return 2
-    print(f"  built in {secs:.1f}s", flush=True)
+    held.enter_context(build)
+    print(f"  {'reused the build (sources unchanged)' if build.reused else f'built in {build.secs:.1f}s'}"
+          f": {build.dir}", flush=True)
 
     spec = {"target": target.name, "toplevel": target.toplevel, "modules": target.modules,
-            "sys_path": [str(p) for p in target.sys_path], "build_dir": str(d),
+            "sys_path": [str(p) for p in target.sys_path], "build_dir": str(build.dir),
             "plusargs": project.plusargs_for(target)}
     err = simulate(spec, d, test_filter=rf"^\w+\.{re.escape(test)}$", seed=seed,
                     env={"OPENDV_SEED": str(seed), "OPENDV_RUN_DIR": str(d)}, waves=waves)

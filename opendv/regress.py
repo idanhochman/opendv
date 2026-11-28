@@ -3,19 +3,21 @@
 import json
 import os
 import re
+import shutil
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config
+from . import buildcache, config
 from .coverage import group_summary, load_cov, merge_code_coverage, merge_coverage, write_merged_yaml
 from .report import build_site
 from .results import fill_result
 from .run import repro_cmd
 from .seeds import draw_seeds, new_master_seed
-from .simulator import build_target, list_target, simulate, test_filter
+from .simulator import list_target, simulate, test_filter
 
 
 @dataclass
@@ -26,14 +28,11 @@ class Options:
     code_cov: bool = False
     waves: bool | None = None  # CLI override of the config; None = use the config
     cov_from_failed: bool = False
-    skip_build: bool = False
+    skip_build: bool = False  # never compile: use the cached builds, or fail
+    rebuild: bool = False  # compile even if a cached build is up to date
     out: Path | None = None
     argv: str = ""
     all_: bool = False  # --all: nothing to run is a note, not an error
-
-
-def build_dir(project: config.Project, target: config.Target) -> Path:
-    return project.results_dir / "_build" / target.name
 
 
 def use_waves(project: config.Project, target: config.Target, opts: Options) -> bool:
@@ -49,6 +48,20 @@ def run_test(spec: dict) -> dict:
                     env={"OPENDV_SEED": str(spec["seed"]), "OPENDV_RUN_DIR": str(run_dir)}, waves=spec["waves"])
     return {"target": spec["target"], "test": spec["test"], "fullname": spec["fullname"], "seed": spec["seed"],
             "run_dir": str(run_dir), "wall_s": time.monotonic() - t0, "runner_error": err, "t0": t0, "t1": time.monotonic()}
+
+
+def progress_line(i: int, n: int, r: dict) -> str:
+    """One finished run, printed as it finishes: `[12/96] PASS  blk:test_x  seed 123  4.1s`.
+    A failure or error also gets its message, log and repro line at once."""
+    fill_result(r)  # collect_target reads it again later; that is harmless
+    w = len(str(n))
+    line = (f"[{i:>{w}}/{n}] {r['status'].upper():<5} {r['target']}:{r['test']}  seed {r['seed']}  "
+            f"{r['wall_s']:.1f}s")
+    if r["status"] in ("fail", "error"):
+        at = f" (detected @ {r['detected_ns']:.0f} ns)" if "detected_ns" in r else ""
+        line += (f"\n        {r['message']}{at}\n        log:   {Path(r['run_dir']) / 'sim.log'}"
+                 f"\n        repro: {repro_cmd(r['target'], r['test'], r['seed'])}")
+    return line
 
 
 def collect_target(project: config.Project, target: config.Target, runs: list[dict], out: Path,
@@ -128,6 +141,11 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
 
 def regress(project: config.Project, selections: list[config.Selection], opts: Options) -> int:
     """`opendv regress`: run the selected targets as one regression. Returns the exit code."""
+    with ExitStack() as held:  # the builds stay locked until the regression is over
+        return _regress(project, selections, opts, held)
+
+
+def _regress(project: config.Project, selections: list[config.Selection], opts: Options, held: ExitStack) -> int:
     for s in selections:
         if s.tests and not s.target.modules:
             raise config.ConfigError(f"target '{s.target.name}' has no tests yet (no dv.tests, or no test file yet)")
@@ -152,28 +170,34 @@ def regress(project: config.Project, selections: list[config.Selection], opts: O
 
     print(f"regression {reg.name}   master seed {master}   (replay: --master-seed {master})", flush=True)
     t_start = time.monotonic()
-    if not opts.skip_build:
-        print(f"building {len(targets)} target(s): {', '.join(t.name for t in targets)}", flush=True)
-        with ThreadPoolExecutor(max_workers=max(1, min(len(targets), opts.jobs))) as pool:
-            built = list(pool.map(lambda t: build_target(project, t, build_dir(project, t), code_cov=code_cov,
-                                                         waves=use_waves(project, t, opts)), targets))
-        broken = [b for b in built if b[2]]
-        for name, secs, err in built:
-            print(f"  {name}: {'FAILED' if err else f'built in {secs:.1f}s'}", flush=True)
-        for name, _, err in broken:
-            print(f"\nBUILD ERROR in {name}:\n{err}", file=sys.stderr)
-        if broken:
-            return 2
+    print(f"building {len(targets)} target(s): {', '.join(t.name for t in targets)}", flush=True)
+    with ThreadPoolExecutor(max_workers=max(1, min(len(targets), opts.jobs))) as pool:
+        got = list(pool.map(lambda t: buildcache.get(project, t, code_cov=code_cov, waves=use_waves(project, t, opts),
+                                                     rebuild=opts.rebuild, build_only_if_missing=not opts.skip_build),
+                            targets))
+    builds: dict[str, Path] = {}
+    for t, (b, err) in zip(targets, got):
+        if b:
+            held.enter_context(b)
+            builds[t.name] = b.dir
+        print(f"  {t.name}: " + ("FAILED" if err else "reused (sources unchanged)" if b.reused
+                                 else f"built in {b.secs:.1f}s"), flush=True)
+    broken = [(t, err) for t, (_, err) in zip(targets, got) if err]
+    for t, err in broken:
+        print(f"\nBUILD ERROR in {t.name}:\n{err}", file=sys.stderr)
+    if broken:
+        return 2
 
     def base(t: config.Target) -> dict:
         return {"target": t.name, "toplevel": t.toplevel, "modules": t.modules,
-                "sys_path": [str(p) for p in t.sys_path], "build_dir": str(build_dir(project, t)),
+                "sys_path": [str(p) for p in t.sys_path], "build_dir": str(builds[t.name]),
                 "plusargs": project.plusargs_for(t)}
 
     # Which tests does each target have? cocotb only knows inside a simulator.
     with ProcessPoolExecutor(max_workers=max(1, min(len(targets), opts.jobs))) as pool:
         listed = {r["target"]: r for r in pool.map(
-            list_target, [{**base(t), "list_dir": str(build_dir(project, t) / "_list")} for t in targets])}
+            list_target, [{**base(t), "list_dir": str(reg / "_list" / t.name)} for t in targets])}
+    shutil.rmtree(reg / "_list", ignore_errors=True)
     plan: dict[str, dict] = {}
     for s in selections:
         t = s.target
@@ -208,8 +232,11 @@ def regress(project: config.Project, selections: list[config.Selection], opts: O
                               "run_dir": str(reg / t.name / name / f"seed_{seed}"), "waves": use_waves(project, t, opts)})
     print(f"running {len(specs)} simulator run(s) on {opts.jobs} worker(s) -> {reg}", flush=True)
     with ProcessPoolExecutor(max_workers=opts.jobs) as pool:
-        for r in pool.map(run_test, specs):
+        futures = [pool.submit(run_test, sp) for sp in specs]
+        for i, fut in enumerate(as_completed(futures), 1):
+            r = fut.result()
             by_target.setdefault(r["target"], []).append(r)
+            print(progress_line(i, len(specs), r), flush=True)
 
     summaries = []
     for s in selections:

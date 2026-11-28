@@ -32,7 +32,7 @@ def cmd_run(args) -> int:
                                  "directory). For targets, several tests or several seeds use `opendv regress`.")
     if not sel[0].target.modules:
         raise config.ConfigError(no_tests(sel[0].target))
-    return run(project, sel[0].target, sel[0].tests[0], seed=args.seed, tag=args.tag, waves=args.waves)
+    return run(project, sel[0].target, sel[0].tests[0], seed=args.seed, tag=args.tag, waves=args.waves, rebuild=args.rebuild)
 
 
 def cmd_regress(args) -> int:
@@ -50,7 +50,7 @@ def cmd_regress(args) -> int:
         seeds = None
     opts = Options(
         seeds=seeds, master_seed=args.master_seed, code_cov=args.code_cov, waves=args.waves,
-        cov_from_failed=args.cov_from_failed, skip_build=args.skip_build, out=args.out, all_=args.all,
+        cov_from_failed=args.cov_from_failed, skip_build=args.skip_build, rebuild=args.rebuild, out=args.out, all_=args.all,
         argv="opendv " + shlex.join(sys.argv[1:]))
     if args.jobs:
         opts.jobs = args.jobs
@@ -124,20 +124,25 @@ MAIN_EXAMPLES = _table("examples", [
     ("opendv help run", "help for one command (same as: opendv run --help)"),
 ])
 
-RUN_HELP = """Build the target and run ONE test with ONE seed, with waves on. Everything for the run is
-in <project>/sim/<target>/<test>/build_<tag>/: the compiled model, sim.log, results.xml,
-dump.fst and coverage.yml. Nothing is added to the regression history or the dashboard."""
+RUN_HELP = """Run ONE test with ONE seed, with waves on. The run's results are in
+<project>/sim/<target>/<test>/build_<tag>/: sim.log, results.xml, dump.fst and coverage.yml.
+Nothing is added to the regression history or the dashboard.
+
+The compiled model is cached in <project>/sim/_build/ and shared with `regress`: the target is
+compiled again only when a file the compile read (file lists, sources, includes) or a setting
+(build args, parameters, waves, the Verilator version) changed. --rebuild forces a compile."""
 
 RUN_EXAMPLES = _table("examples", [
     ("opendv run fabric:test_irq_routing", "random seed, printed at the end"),
     ("opendv run test_irq_routing", "the same, from inside the fabric directory"),
     ("opendv run fabric:test_irq_routing --seed 17", "replay a seed (a failure report prints the command)"),
-    ("opendv run fabric:test_irq_routing --tag 2", "keep build_1, build and run afresh in build_2"),
+    ("opendv run fabric:test_irq_routing --tag 2", "keep build_1's results, run again in build_2"),
 ])
 
 REGRESS_HELP = """Build the selected targets, run every selected test once per seed in parallel, merge the
 coverage and write the dashboard (<project>/regress/<timestamp>/). Name targets, TARGET:TEST
-(globs ok) or --all; inside a target directory with no selector, runs that target."""
+(globs ok) or --all; inside a target directory with no selector, runs that target. A target
+whose sources and settings haven't changed reuses its cached build (shared with `run`)."""
 
 REGRESS_EXAMPLES = _table("examples", [
     ("opendv regress --all --seeds 4", "the whole project, 4 random seeds per test"),
@@ -173,8 +178,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     u = sub.add_parser("run", description=RUN_HELP, epilog=RUN_EXAMPLES, formatter_class=raw)
     u.add_argument("test", metavar="TEST", help="target:test, or a test of the current target")
     u.add_argument("--seed", type=int, help="the seed to run (default: a random one, printed)")
-    u.add_argument("--tag", default="1", help="build_<tag> folder under sim/<target>/<test>/ (default 1: rerunning "
-                   "overwrites it; another tag keeps the old one and compiles afresh)")
+    u.add_argument("--tag", default="1", help="build_<tag> results folder under sim/<target>/<test>/ (default 1: "
+                   "rerunning overwrites it; another tag keeps the old results)")
+    u.add_argument("--rebuild", action="store_true", help="compile even if the cached build is up to date")
     u.add_argument("--waves", action=argparse.BooleanOptionalAction, default=True, help="write an FST waveform (default: on)")
     u.set_defaults(fn=cmd_run)
 
@@ -188,7 +194,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     r.add_argument("--waves", action=argparse.BooleanOptionalAction, default=None,
                    help="write FST waveforms (default: the `waves` setting in opendv.yaml, which is off)")
     r.add_argument("--cov-from-failed", action="store_true", help="also merge coverage from runs with failing tests")
-    r.add_argument("--skip-build", action="store_true", help="reuse the previous build")
+    g = r.add_mutually_exclusive_group()
+    g.add_argument("--rebuild", action="store_true", help="compile even if the cached builds are up to date")
+    g.add_argument("--skip-build", action="store_true",
+                   help="never compile: use the cached builds, and fail if one is missing or out of date")
     r.add_argument("--out", type=Path, help="write this regression here instead of <results_dir>/<timestamp>")
     r.set_defaults(fn=cmd_regress)
 

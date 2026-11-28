@@ -49,7 +49,7 @@ def test_bare_test_name_resolves_from_inside_a_target(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr(run, "run", lambda project, target, test, **kw: seen.update(target=target.name, test=test, **kw) or 0)
     assert cli.main(["run", "test_x", "--seed", "5", "--tag", "b", "--no-waves"]) == 0
-    assert seen == {"target": "blk", "test": "test_x", "seed": 5, "tag": "b", "waves": False}
+    assert seen == {"target": "blk", "test": "test_x", "seed": 5, "tag": "b", "waves": False, "rebuild": False}
 
 
 def test_run_defaults_are_tag_1_and_waves_on(tmp_path, monkeypatch):
@@ -57,7 +57,7 @@ def test_run_defaults_are_tag_1_and_waves_on(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr(run, "run", lambda project, target, test, **kw: seen.update(kw) or 0)
     cli.main(["run", "blk:test_x"])
-    assert seen == {"seed": None, "tag": "1", "waves": True}
+    assert seen == {"seed": None, "tag": "1", "waves": True, "rebuild": False}
 
 
 def test_regress_is_the_old_run(tmp_path, monkeypatch):
@@ -104,3 +104,18 @@ def test_main_help_lists_each_command_once(capsys):
         assert out.count(f"\n  {cmd} ") == 1
     assert "\n  COMMAND\n" not in out  # argparse's own metavar line is hidden
     assert out.startswith("usage: opendv [-h] COMMAND ...")
+
+
+def test_regress_prints_each_run_as_it_finishes(tmp_path, monkeypatch):
+    r = {"target": "blk", "test": "test_x", "seed": 123, "wall_s": 4.06, "run_dir": str(tmp_path)}
+    monkeypatch.setattr(regress, "fill_result", lambda r: r.update(status="pass", sim_ns=10.0, message=""))
+    assert regress.progress_line(7, 96, dict(r)) == "[ 7/96] PASS  blk:test_x  seed 123  4.1s"
+
+
+def test_a_failed_run_prints_its_repro_at_once(tmp_path):
+    r = {"target": "blk", "test": "test_x", "seed": 9, "wall_s": 1.0, "run_dir": str(tmp_path),
+         "runner_error": "simulator crashed\nmore"}  # no results.xml: an error
+    out = regress.progress_line(1, 2, r).splitlines()
+    assert out[0] == "[1/2] ERROR blk:test_x  seed 9  1.0s"
+    assert out[1].strip() == "simulator crashed"
+    assert out[3].strip() == "repro: opendv run blk:test_x --seed 9"
