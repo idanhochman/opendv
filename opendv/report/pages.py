@@ -138,7 +138,8 @@ def p_overview(r: Run) -> str:
                f'<a href="failures.html">See failures →</a></p>')
     else:
         msg = ""
-    sel = f'{r.target}:{r.s["testcase"]}' if r.s.get("testcase") else r.target
+    sel = (f'{r.target} --suite {r.s["suite"]}' if r.s.get("suite")
+           else f'{r.target}:{r.s["testcase"]}' if r.s.get("testcase") else r.target)
     if "seeds_override" in r.s and r.s["seeds_override"] is None:  # seeds from opendv.yaml, per test
         cmd = f'opendv regress {sel} --master-seed {r.s["master_seed"]}{replay_flags(r)}'
     elif r.s.get("seed_mode") == "list":  # fixed seeds: every test ran the same list

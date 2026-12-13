@@ -33,6 +33,7 @@ class Options:
     out: Path | None = None
     argv: str = ""
     all_: bool = False  # --all: nothing to run is a note, not an error
+    suite: str | None = None  # --suite: each target runs its dv.suites entry of this name
 
 
 def use_waves(project: config.Project, target: config.Target, opts: Options, e: config.TestEntry | None = None) -> bool:
@@ -142,7 +143,7 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
         "target": target.name, "toplevel": target.toplevel, "master_seed": master, "seed_mode": seed_mode,
         "tests": tests, "seeds": seeds,
         "seeds_override": opts.seeds,  # None: each test's seeds came from opendv.yaml
-        "wall_s": wall, "testcase": ", ".join(filt) if filt else None,
+        "wall_s": wall, "testcase": ", ".join(filt) if filt else None, "suite": opts.suite,
         "functional_configured": bool(target.functional_cov),
         "waves": use_waves(project, target, opts),
         "runs": runs,
@@ -164,6 +165,13 @@ def regress(project: config.Project, selections: list[config.Selection], opts: O
 
 
 def _regress(project: config.Project, selections: list[config.Selection], opts: Options, held: ExitStack) -> int:
+    if opts.suite:
+        selections, missing = config.by_suite(selections, opts.suite, opts.all_)
+        if missing:
+            print(f"skipping {len(missing)} target(s) with no '{opts.suite}' suite: {', '.join(missing)}")
+        if not selections:
+            print(f"nothing to run: no target has a '{opts.suite}' suite yet")
+            return 0
     for s in selections:
         if s.tests and not s.target.modules:
             raise config.ConfigError(f"target '{s.target.name}' has no tests yet (no dv.tests, or no test file yet)")
@@ -235,6 +243,13 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
             shutil.rmtree(reg, ignore_errors=True)
             raise
         chosen = [u for u in all_units if config.selected(u, s.tests)]
+        if s.suite:  # a suite is written down once and run unattended: a stale name must not just drop out
+            stale = [p_ for p_ in s.tests if not any(config.selected(u, [p_]) for u in all_units)]
+            if stale:
+                print(f"\n{t.name}: suite '{s.suite}' lists {', '.join(stale)}, which match(es) no test "
+                      f"(tests: {', '.join(u.name for u in all_units)})", file=sys.stderr)
+                shutil.rmtree(reg, ignore_errors=True)
+                return 2
         skipped = [u.name for u in all_units if u.skip and u not in chosen]
         if skipped:
             print(f"  {t.name}: not running {', '.join(skipped)} (skip: true; name it to run it)", flush=True)
@@ -285,7 +300,7 @@ def _regress(project: config.Project, selections: list[config.Selection], opts: 
         out.mkdir(parents=True, exist_ok=True)
         p = plan[t.name]
         summaries.append(collect_target(project, t, by_target[t.name], out, p["tests"], p["seeds"], p["mode"],
-                                        s.tests, master, opts))
+                                        [] if s.suite else s.tests, master, opts))
 
     wall = time.monotonic() - t_start
     (reg / "regression.json").write_text(json.dumps({

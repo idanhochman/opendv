@@ -34,7 +34,8 @@ class Run:
         self.code_requested = any((Path(r["run_dir"]) / "coverage.dat").exists() for r in self.runs)
         self.n_pass = sum(x["status"] == "pass" for x in self.runs)
         self.n_tests = len(self.runs)
-        self.scope = f'tests: {s["testcase"]}' if s.get("testcase") else "full suite"
+        self.scope = (f'suite: {s["suite"]}' if s.get("suite") else f'tests: {s["testcase"]}' if s.get("testcase")
+                      else "all tests")
         self.func_configured = s.get("functional_configured", True)
         self.has_waves = any((Path(x["run_dir"]) / "dump.fst").exists() for x in self.runs)
 

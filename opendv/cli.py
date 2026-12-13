@@ -53,6 +53,7 @@ def cmd_regress(args) -> int:
     opts = Options(
         seeds=seeds, master_seed=args.master_seed, code_cov=args.code_cov, waves=args.waves,
         cov_from_failed=args.cov_from_failed, skip_build=args.skip_build, rebuild=args.rebuild, out=args.out, all_=args.all,
+        suite=args.suite,
         argv="opendv " + shlex.join(sys.argv[1:]))
     if args.jobs:
         opts.jobs = args.jobs
@@ -91,7 +92,7 @@ def cmd_tests(args) -> int:
     from .tests_cmd import tests
 
     project, current = config.find(Path.cwd())
-    return tests(project, config.resolve(project, current, args.selectors, args.all))
+    return tests(project, config.resolve(project, current, args.selectors, args.all), suite=args.suite, all_=args.all)
 
 
 def cmd_report(args) -> int:
@@ -162,6 +163,7 @@ REGRESS_EXAMPLES = _table("examples", [
     ("opendv regress 'fabric:test_irq*' --seeds 20", "some tests, 20 seeds each"),
     ("opendv regress --all --master-seed 123", "replay a regression exactly"),
     ("opendv regress top --seed-list 17 99", "fixed seeds"),
+    ("opendv regress --all --suite sanity --seed-list 1", "each target's dv.suites sanity set, one fixed seed (CI)"),
     ("opendv regress --all --code-cov --waves", "with code coverage and waveforms"),
 ])
 
@@ -201,6 +203,8 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     r.add_argument("--all", action="store_true", help="every target in the project")
     _seeds_option(r)
     r.add_argument("--master-seed", type=int, help="replay a regression: the seeds are derived from this")
+    r.add_argument("--suite", metavar="NAME", help="run each target's dv.suites entry NAME (e.g. sanity); with --all, "
+                   "targets without one are skipped with a note")
     r.add_argument("--jobs", type=int, help="parallel simulator runs (default: CPU count)")
     r.add_argument("--code-cov", action="store_true", help="collect Verilator line+toggle coverage")
     r.add_argument("--waves", action=argparse.BooleanOptionalAction, default=None,
@@ -228,6 +232,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     te.add_argument("selectors", nargs="*", metavar="SELECTOR", help="target or target:test (glob ok); default: the "
                     "current target")
     te.add_argument("--all", action="store_true", help="every target in the project")
+    te.add_argument("--suite", metavar="NAME", help="only the tests in each target's dv.suites entry NAME")
     te.set_defaults(fn=cmd_tests)
 
     p = sub.add_parser("report", description="Regenerate the dashboard over all regressions under results_dir. Only "

@@ -209,3 +209,79 @@ def test_tests_table_marks_skipped_tests(tmp_path):
     out = tests_cmd.table(p, t, config.units(t, ["test_blk", "test_long"])).splitlines()
     assert out[2].split() == ["test_blk", "8", "1h"]
     assert out[3].split() == ["test_long", "8", "none", "skip:", "run", "it", "by", "name"]
+
+
+# -- dv.suites: named test sets, such as the short `sanity` set CI runs -------------------
+
+def test_suites_parse(tmp_path):
+    p = project(tmp_path, "    - test_blk\n  suites:\n    sanity: [test_blk, 'mode_*']\n    nightly: [test_*]\n")
+    assert p.targets["blk"].suites == {"sanity": ["test_blk", "mode_*"], "nightly": ["test_*"]}
+
+
+@pytest.mark.parametrize("suites, msg", [
+    ("  suites: [sanity]\n", "mapping of suite names"),
+    ("  suites:\n    sanity: []\n", "at least one test"),
+    ("  suites:\n    sanity: test_blk\n", "list of strings"),
+    ("  suites:\n    'a b': [test_blk]\n", "letters, digits"),
+])
+def test_bad_suites_are_errors(tmp_path, suites, msg):
+    with pytest.raises(config.ConfigError, match=msg):
+        project(tmp_path, "    - test_blk\n" + suites)
+
+
+def test_by_suite_keeps_targets_with_it(tmp_path):
+    p = project(tmp_path, "    - test_blk\n  suites:\n    sanity: [test_blk]\n")
+    t = p.targets["blk"]
+    other = config.Target(**{**t.__dict__, "name": "other", "suites": {}})
+    sel = [config.Selection(t, []), config.Selection(other, [])]
+    got, missing = config.by_suite(sel, "sanity", all_=True)
+    assert [(s.target.name, s.tests, s.suite) for s in got] == [("blk", ["test_blk"], "sanity")]
+    assert missing == ["other"]
+    with pytest.raises(config.ConfigError, match="no suite 'sanity' in other"):
+        config.by_suite(sel, "sanity", all_=False)  # a target named on the command line must have it
+    with pytest.raises(config.ConfigError, match="picks the tests itself"):
+        config.by_suite([config.Selection(t, ["test_blk"])], "sanity", all_=False)
+
+
+def test_tests_table_shows_suites(tmp_path):
+    from opendv import tests_cmd
+
+    p = project(tmp_path, "    - test_blk\n    - test_long: {skip: true}\n"
+                          "  suites:\n    sanity: [test_blk, test_long]\n    nightly: [test_*]\n")
+    t = p.targets["blk"]
+    out = tests_cmd.table(p, t, config.units(t, ["test_blk", "test_long"])).splitlines()
+    assert out[1].split() == ["test", "function", "seeds", "timeout", "suites", "own", "plusargs"]
+    assert out[2].split() == ["test_blk", "8", "1h", "sanity,nightly"]
+    assert out[3].split()[:4] == ["test_long", "8", "1h", "sanity"]  # a glob doesn't pull in a skipped test
+
+
+@needs_verilator
+def test_suite_end_to_end(tmp_path, monkeypatch, capsys):
+    project(tmp_path, "    - test_blk\n"
+                      "    - test_mode: {name: mode_a, plusargs: [+MODE=a], seeds: 4}\n"
+                      "    - test_mode: {name: mode_b, plusargs: [+MODE=b]}\n"
+                      "    - test_hang: {timeout: 3s, skip: true}\n"
+                      "  suites:\n    sanity: [mode_a]\n    stale: [mode_a, test_gone]\n")
+    (tmp_path / "blk" / "rtl" / "blk.sv").write_text("module blk(input logic clk, output logic [7:0] y);\n"
+                                                    "  assign y = 8'd5;\nendmodule\n")
+    (tmp_path / "blk" / "dv" / "tests" / "test_blk.py").write_text(TESTS_PY)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+    assert cli.main(["regress", "--all", "--suite", "sanity", "--seed-list", "3", "--out", str(tmp_path / "r")]) == 0
+    s = json.loads((tmp_path / "r" / "blk" / "summary.json").read_text())
+    assert s["tests"] == ["mode_a"] and s["seeds"]["mode_a"] == [3] and s["suite"] == "sanity"
+    assert "opendv regress blk --suite sanity --seed-list 3" in (tmp_path / "r" / "blk" / "index.html").read_text()
+
+    capsys.readouterr()
+    assert cli.main(["regress", "blk", "--suite", "stale", "--out", str(tmp_path / "r2")]) == 2
+    assert "suite 'stale' lists test_gone, which match(es) no test" in capsys.readouterr().err
+    assert not (tmp_path / "r2").exists()
+
+    assert cli.main(["regress", "--all", "--suite", "nightly"]) == 0  # no target has it yet: a note
+    assert "nothing to run: no target has a 'nightly' suite yet" in capsys.readouterr().out
+    assert cli.main(["regress", "blk", "--suite", "nightly"]) == 2  # named: it must have the suite
+    assert "no suite 'nightly' in blk" in capsys.readouterr().err
+
+    assert cli.main(["tests", "--all", "--suite", "sanity"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "blk  (1 test)"

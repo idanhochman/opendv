@@ -51,6 +51,7 @@ opendv regress --all --code-cov               # + Verilator line/toggle/branch c
 opendv regress --all --waves                  # + FST waveforms (off by default; `waves: true` in opendv.yaml, project defaults or a target)
 opendv regress --all --master-seed 123        # replay a regression exactly
 opendv regress top --seed-list 17 99          # fixed seeds
+opendv regress --all --suite sanity --seed-list 1   # each target's `sanity` suite, one fixed seed (CI)
 
 # lint
 opendv lint --all                             # verilator --lint-only -Wall on every target
@@ -124,6 +125,22 @@ opendv tests fabric                           # the tests run and regress take, 
   overrides it). `opendv run` always dumps, whatever the setting, because a debug run is for
   looking at waves: pass `--no-waves` to skip the dump. So `waves: false` on an entry doesn't
   stop `run` from dumping; `waves: true` on an entry gives that test waves in every regression.
+- **Suites name a set of a target's tests**, such as a short `sanity` set for CI to run on every
+  change, under `dv.suites`:
+
+  ```yaml
+  dv:
+    tests: [test_*, ...]
+    suites:
+      sanity: [test_smoke, traffic_burst]   # test or entry names, or globs, as for target:test
+  ```
+
+  `opendv regress --all --suite sanity` runs each target's `sanity` tests with their usual
+  settings; add `--seed-list 1` so a CI failure always replays. With `--all`, a target with no such
+  suite is skipped with a note, so CI can start before every target has one; a target named on the
+  command line must have it. A suite entry that matches no test (a rename) is an error, not a test
+  quietly left out. A `skip: true` test is in a suite only if the suite names it exactly.
+  `opendv tests` shows each test's suites; `opendv tests --all --suite sanity` lists one suite.
 - **Every run has a time limit**: 1 hour unless `timeout:` (`90s`, `30m`, `2h`, or `none`) is set
   in the project's `defaults`, a target or a test entry. A run still going is stopped and reported
   as an error ("timed out after 30m"), with its repro line, and the regression goes on.

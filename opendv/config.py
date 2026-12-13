@@ -41,7 +41,7 @@ SIM_KEYS = {"tool", "build_args", "plusargs"}
 TARGET_KEYS = {"version", "name", "toplevel", "rtl", "dv", "coverage", "seeds", "waves", "sim", "timeout"}
 TEST_KEYS = {"name", "seeds", "plusargs", "timeout", "waves", "skip"}
 RTL_KEYS = {"filelist", "parameters"}
-DV_KEYS = {"dir", "tests", "pythonpath"}
+DV_KEYS = {"dir", "tests", "pythonpath", "suites"}
 COVERAGE_KEYS = {"functional"}
 
 
@@ -89,6 +89,7 @@ class Target:
     plusargs: list[str] = field(default_factory=list)
     entries: list[TestEntry] = field(default_factory=list)  # tests listed with settings, in file order
     timeout_s: float | None = None
+    suites: dict[str, list[str]] = field(default_factory=dict)  # name -> test names or globs (dv.suites)
 
     @property
     def sys_path(self) -> list[Path]:
@@ -271,6 +272,22 @@ def _tests(items, tests_dir: Path, where: str) -> tuple[list[str], list[TestEntr
     return modules, entries
 
 
+def _suites(d, where: str) -> dict[str, list[str]]:
+    """dv.suites: named lists of tests (entry names, function names or globs), such as the short
+    `sanity` set CI runs with `opendv regress --all --suite sanity`."""
+    if not isinstance(d, dict):
+        raise ConfigError(f"{where}: expected a mapping of suite names to lists of tests")
+    out = {}
+    for name, tests in d.items():
+        if not isinstance(name, str) or not _NAME.match(name):
+            raise ConfigError(f"{where}: suite name '{name}': use letters, digits, '_' or '-'")
+        tests = _str_list(tests, f"{where}: {name}")
+        if not tests:
+            raise ConfigError(f"{where}: {name}: list at least one test")
+        out[name] = tests
+    return out
+
+
 def units(t: "Target", funcs: list[str]) -> list[TestEntry]:
     """What a regression of `t` can run, given its test functions (short names, in cocotb's order):
     each function's entries, or a plain entry for a function listed without settings."""
@@ -332,6 +349,9 @@ def load_target(tdir: Path) -> Target:
     modules, entries = _tests(dv.get("tests", []), dv_dir / "tests", f"{path}: dv.tests")
     if modules and not (dv_dir / "tests").is_dir():
         raise ConfigError(f"{path}: no tests directory at {dv_dir / 'tests'} (dv.dir is '{dv.get('dir', 'dv')}')")
+    suites = _suites(dv.get("suites") or {}, f"{path}: dv.suites")
+    if suites and not modules:
+        raise ConfigError(f"{path}: dv.suites needs dv.tests")
     pypath = [(tdir / p).resolve() for p in _str_list(dv.get("pythonpath", []), f"{path}: dv.pythonpath")]
     for p in pypath:
         if not p.is_dir():
@@ -352,6 +372,7 @@ def load_target(tdir: Path) -> Target:
         plusargs=_str_list(sim.get("plusargs", []), f"{path}: sim.plusargs"),
         entries=entries,
         timeout_s=_duration(d["timeout"], f"{path}: timeout") if "timeout" in d else None,
+        suites=suites,
     )
 
 
@@ -475,6 +496,24 @@ def find(cwd: Path) -> tuple[Project, Target | None]:
 class Selection:
     target: Target
     tests: list[str]  # empty = every test of the target
+    suite: str | None = None  # the tests came from this dv.suites entry
+
+
+def by_suite(selections: list[Selection], suite: str, all_: bool) -> tuple[list[Selection], list[str]]:
+    """`--suite NAME`: each selected target runs the tests its dv.suites lists under NAME. Returns
+    the selections and the targets left out because they have no such suite (an error for a target
+    named on the command line; a note with --all, so CI can run before every module has one)."""
+    if any(s.tests for s in selections):
+        raise ConfigError("--suite picks the tests itself: name targets (or --all), not target:test")
+    out, missing = [], []
+    for s in selections:
+        if suite in s.target.suites:
+            out.append(Selection(s.target, s.target.suites[suite], suite))
+        else:
+            missing.append(s.target.name)
+    if missing and not all_:
+        raise ConfigError(f"no suite '{suite}' in {', '.join(missing)} (dv.suites in their opendv.yaml)")
+    return out, missing
 
 
 def resolve(project: Project, current: Target | None, args: list[str], all_: bool = False) -> list[Selection]:
