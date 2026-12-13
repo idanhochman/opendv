@@ -135,7 +135,8 @@ MAIN_EXAMPLES = _table("examples", [
     ("opendv help run", "help for one command (same as: opendv run --help)"),
 ])
 
-RUN_HELP = """Run ONE test with ONE seed, with waves on. The run's results are in
+RUN_HELP = """Run ONE test with ONE seed, with waves on (--no-waves to skip the dump; the `waves`
+setting in opendv.yaml is for regress and doesn't apply here). The run's results are in
 <project>/sim/<target>/<test>/build_<tag>/: sim.log, results.xml, dump.fst and coverage.yml.
 Nothing is added to the regression history or the dashboard.
 
@@ -192,7 +193,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     u.add_argument("--tag", default="1", help="build_<tag> results folder under sim/<target>/<test>/ (default 1: "
                    "rerunning overwrites it; another tag keeps the old results)")
     u.add_argument("--rebuild", action="store_true", help="compile even if the cached build is up to date")
-    u.add_argument("--waves", action=argparse.BooleanOptionalAction, default=True, help="write an FST waveform (default: on)")
+    u.add_argument("--waves", action=argparse.BooleanOptionalAction, default=True, help="write an FST waveform (default: on, whatever opendv.yaml's `waves` says)")
     u.set_defaults(fn=cmd_run)
 
     r = sub.add_parser("regress", description=REGRESS_HELP, epilog=REGRESS_EXAMPLES, formatter_class=raw)

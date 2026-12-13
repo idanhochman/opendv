@@ -30,7 +30,8 @@ cocotb tests, described by an `opendv.yaml` next to it; a project-level `opendv.
 lists the targets. See `examples/regbus/` (router and register file blocks, a fabric
 subsystem that instantiates them, and a chip top).
 
-Two commands run things. **`opendv run`** is for debugging: one test, one seed, waves on.
+Two commands run things. **`opendv run`** is for debugging: one test, one seed, waves on (`--no-waves` to skip the dump;
+the `waves` setting in `opendv.yaml` doesn't apply to it, see below).
 **`opendv regress`** is the regression: targets, many tests, many seeds, merged coverage and the dashboard.
 **`opendv lint`** checks the RTL without simulating it.
 
@@ -107,7 +108,7 @@ opendv tests fabric                           # the tests run and regress take, 
           seeds: 20                  # a count or a list, as for a target
       - test_long:
           timeout: 2h
-          waves: false
+          waves: true                # dump this test's waves in a regression
           skip: true                 # not in a regression unless named; `opendv run` runs it
   ```
 
@@ -118,6 +119,11 @@ opendv tests fabric                           # the tests run and regress take, 
     entry naming no test function (a rename or a typo).
   - The test reads its plusargs from `cocotb.plusargs` (`int(cocotb.plusargs.get("LEN", 8))`).
   - `build_args` stay per target: a target's tests share one build.
+- **`waves` in `opendv.yaml` is for `regress`.** Set in `defaults`, a target or a test entry, it
+  decides whether regression runs dump an FST (off unless set; `regress --waves`/`--no-waves`
+  overrides it). `opendv run` always dumps, whatever the setting, because a debug run is for
+  looking at waves: pass `--no-waves` to skip the dump. So `waves: false` on an entry doesn't
+  stop `run` from dumping; `waves: true` on an entry gives that test waves in every regression.
 - **Every run has a time limit**: 1 hour unless `timeout:` (`90s`, `30m`, `2h`, or `none`) is set
   in the project's `defaults`, a target or a test entry. A run still going is stopped and reported
   as an error ("timed out after 30m"), with its repro line, and the regression goes on.

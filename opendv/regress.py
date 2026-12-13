@@ -72,6 +72,16 @@ def progress_line(i: int, n: int, r: dict) -> str:
     return line
 
 
+def coverage_note(runs: list[dict], merged: int, cov_from_failed: bool) -> str:
+    """Why some runs are missing from the merged coverage: failed runs left out on purpose,
+    and runs that wrote no coverage file (a test that doesn't sample, or a skipped test)."""
+    failed = 0 if cov_from_failed else sum(r["status"] not in ("pass", "skip") for r in runs)
+    no_file = len(runs) - merged - failed
+    parts = ([f"{failed} failed/errored left out; --cov-from-failed to include"] if failed else []) \
+        + ([f"{no_file} wrote no coverage file"] if no_file else [])
+    return f"  ({'; '.join(parts)})" if parts else ""
+
+
 def collect_target(project: config.Project, target: config.Target, runs: list[dict], out: Path,
                    tests: list[str], seeds: dict[str, list[int]], seed_mode: str, filt: list[str],
                    master: int, opts: Options) -> dict:
@@ -117,9 +127,8 @@ def collect_target(project: config.Project, target: config.Target, runs: list[di
 
     holes = sorted(k for k, h in merged["bins"].items() if h == 0)
     if target.functional_cov:
-        skipped = len(runs) - len(cov_by_run)
         print(f"MERGED FUNCTIONAL COVERAGE over {len(cov_by_run)} of {len(runs)} run(s)"
-              + (f"  ({skipped} excluded: failed/errored; --cov-from-failed to include)" if skipped else ""))
+              + coverage_note(runs, len(cov_by_run), opts.cov_from_failed))
         for grp, (hit, size) in group_summary(merged["bins"]).items():
             print(f"  {grp:<20} {hit:>3}/{size:<3} {100 * hit / size:5.1f}%")
         for name, b in holes:
